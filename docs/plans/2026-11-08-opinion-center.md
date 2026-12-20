@@ -1,6 +1,6 @@
 # 窄门决策中心实施计划
 
-> **给执行本计划的代理：** 必须使用 superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans，按任务逐项实施。使用复选框（`- [ ]`）跟踪进度。
+> 按任务逐项实施，使用复选框（`- [ ]`）跟踪进度。
 
 **目标：** 搭建窄门的本地决策工作台，将 OpenWatch 的来源、账号、原文、通知路由和运行状态作为「昨日复盘 → 今日输入 → 今日计划 → 收盘复盘」的情报与管理基础，不引入 AI 分析。
 
@@ -8,7 +8,7 @@
 
 **技术栈：** Python 3.14、FastAPI、SQLite、React、TypeScript、Vite，以及 OpenWatch 的 SQLite 数据库和本地控制服务。
 
-**设计文档：** `docs/superpowers/specs/2026-11-08-opinion-center-design.md`
+**设计文档：** `docs/design/2026-11-08-opinion-center-design.md`
 
 ## 全局约束
 
@@ -79,9 +79,9 @@ def test_health_returns_ok(client):
 ### 任务 2：新增不暴露敏感信息的 OpenWatch 管理桥
 
 **文件：**
-- 新增：`/Users/shawn/.claude/workspace/openwatch/openwatch_admin_bridge.py`
-- 修改：`/Users/shawn/.claude/workspace/openwatch/openwatch.py`
-- 新增：`/Users/shawn/.claude/workspace/openwatch/tests/test_openwatch_admin_bridge.py`
+- 新增：`openwatch/openwatch_admin_bridge.py`
+- 修改：`openwatch/openwatch.py`
+- 新增：`openwatch/tests/test_openwatch_admin_bridge.py`
 
 **接口：**
 - 在本机提供 `GET /v1/sources`、`GET /v1/accounts`、`GET /v1/content` 和 `GET /v1/health`。
@@ -206,10 +206,10 @@ it("shows unknown legacy delivery detail instead of Bark success", async () => {
 ### 任务 5：新增渠道路由配置，不引入第二套投递服务
 
 **文件：**
-- 修改：`/Users/shawn/.claude/workspace/openwatch/database.py`
-- 修改：`/Users/shawn/.claude/workspace/openwatch/notification.py`
-- 修改：`/Users/shawn/.claude/workspace/openwatch/openwatch_admin_bridge.py`
-- 新增：`/Users/shawn/.claude/workspace/openwatch/tests/test_notification_routes.py`
+- 修改：`openwatch/database.py`
+- 修改：`openwatch/notification.py`
+- 修改：`openwatch/openwatch_admin_bridge.py`
+- 新增：`openwatch/tests/test_notification_routes.py`
 - 修改：`apps/api/narrowgate/opinions.py`
 - 修改：`apps/web/src/features/opinions/AccountsTable.tsx`
 
