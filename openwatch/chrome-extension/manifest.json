@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "OpenWatch Collector",
+  "version": "0.4.2",
+  "description": "Collect OpenWatch sources and refresh local sessions from Chrome.",
+  "permissions": [
+    "alarms",
+    "scripting",
+    "storage",
+    "tabs",
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://t.10jqka.com.cn/*",
+    "http://127.0.0.1:18765/*",
+    "http://localhost:18765/*",
+    "https://mp.weixin.qq.com/*",
+    "http://127.0.0.1:18766/*",
+    "https://www.xiaohongshu.com/*",
+    "https://xhslink.cn/*",
+    "http://127.0.0.1:18767/*",
+    "https://m.weibo.cn/*",
+    "http://127.0.0.1:18768/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://t.10jqka.com.cn/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.xiaohongshu.com/*"
+      ],
+      "js": [
+        "xhs_hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.xiaohongshu.com/*"
+      ],
+      "js": [
+        "xhs_content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://m.weibo.cn/*"
+      ],
+      "js": [
+        "weibo_content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "THS Monitor",
+    "default_popup": "popup.html"
+  }
+}

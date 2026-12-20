@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <title>OpenWatch</title>
+    <style>
+      body {
+        width: 260px;
+        margin: 0;
+        padding: 14px;
+        color: #1f2329;
+        font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f7f8fa;
+      }
+
+      h1 {
+        margin: 0 0 10px;
+        font-size: 16px;
+      }
+
+      .status {
+        min-height: 58px;
+        padding: 10px;
+        border: 1px solid #d7dce2;
+        border-radius: 8px;
+        background: #fff;
+      }
+
+      .state {
+        margin-bottom: 4px;
+        font-weight: 700;
+      }
+
+      .message {
+        color: #5f6673;
+        word-break: break-word;
+      }
+
+      .actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .wechat {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid #d7dce2;
+      }
+
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        height: 32px;
+        margin: 8px 0;
+        padding: 0 8px;
+        border: 1px solid #cbd2da;
+        border-radius: 7px;
+      }
+
+      button {
+        height: 32px;
+        border: 1px solid #cbd2da;
+        border-radius: 7px;
+        background: #fff;
+        color: #1f2329;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      button:hover {
+        border-color: #f05a28;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>OpenWatch</h1>
+    <div class="status">
+      <div id="state" class="state">读取中</div>
+      <div id="message" class="message"></div>
+    </div>
+    <div class="actions">
+      <button id="run-now">立即采集</button>
+      <button id="open-tab">打开同花顺</button>
+    </div>
+    <div class="wechat">
+      <strong>微信公众号会话</strong>
+      <input id="wechat-pairing-code" type="password" autocomplete="off" placeholder="粘贴本机配对码">
+      <div class="actions">
+        <button id="save-wechat-pairing">保存配对码</button>
+        <button id="sync-wechat-session">立即同步</button>
+      </div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

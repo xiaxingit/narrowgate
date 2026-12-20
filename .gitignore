@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OpenWatch runtime state: databases, logs, browser profiles, backups
+openwatch/*.db
+openwatch/*.db.bak*
+openwatch/backups/
+openwatch/logs/
+openwatch/browser_data/
