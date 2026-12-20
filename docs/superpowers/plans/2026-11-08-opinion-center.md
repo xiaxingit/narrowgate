@@ -1,88 +1,94 @@
-# Opinion Center Implementation Plan
+# 窄门决策中心实施计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **给执行本计划的代理：** 必须使用 superpowers:subagent-driven-development（推荐）或 superpowers:executing-plans，按任务逐项实施。使用复选框（`- [ ]`）跟踪进度。
 
-**Goal:** Build Narrow Gate's local Opinion Center for managing OpenWatch sources, accounts, raw content, notification routes, and operating health without adding AI analysis.
+**目标：** 搭建窄门的本地决策工作台，将 OpenWatch 的来源、账号、原文、通知路由和运行状态作为「昨日复盘 → 今日输入 → 今日计划 → 收盘复盘」的情报与管理基础，不引入 AI 分析。
 
-**Architecture:** OpenWatch remains the source of truth for collection, deduplication, and sending. A localhost-only OpenWatch Admin Bridge exposes a normalized, secret-free control-plane API. Narrow Gate's API consumes that bridge and serves a web dashboard; its own store contains only UI preferences and management audit records.
+**架构：** OpenWatch 仍是采集、去重和投递的唯一权威来源。仅在本机监听的 OpenWatch 管理桥提供统一、不暴露敏感信息的管理 API。窄门后端调用该接口，并为 Web 控制台提供服务；窄门自身只保存界面偏好和管理操作审计记录。
 
-**Tech Stack:** Python 3.14, FastAPI, SQLite, React, TypeScript, Vite, OpenWatch SQLite and local control services.
+**技术栈：** Python 3.14、FastAPI、SQLite、React、TypeScript、Vite，以及 OpenWatch 的 SQLite 数据库和本地控制服务。
 
-**Spec:** `docs/superpowers/specs/2026-11-08-opinion-center-design.md`
+**设计文档：** `docs/superpowers/specs/2026-11-08-opinion-center-design.md`
 
-## Global Constraints
+## 全局约束
 
-- Preserve OpenWatch as the sole collector and notification sender.
-- Keep source-specific content fields and notification semantics isolated.
-- Bind all management APIs to `127.0.0.1`; never return or log keys, Cookie, token, browser session, or pairing code.
-- Global enabled channels are additive with account-specific channels; Bark remains the only registered delivery channel in the initial implementation.
-- No AI-generated viewpoint, topic aggregation, individual-stock attribution, review, plan, holding, or strategy feature is in scope.
+- OpenWatch 是唯一负责采集和通知投递的系统。
+- 各来源的专属内容字段与通知语义相互隔离。
+- 所有管理 API 只绑定 `127.0.0.1`；不得返回或记录密钥、Cookie、令牌、浏览器会话或配对码。
+- 全局启用的渠道与账号额外配置的渠道取并集；首期仅注册 Bark 投递渠道。
+- 本期不包含 AI 观点生成、主题聚合、个股归因、持仓、交易体系或交易纪律。
 
-## Review Focus
+## 后续待办
 
-- An old content row with only `sent` must display unknown historical channel detail rather than a fabricated Bark delivery.
-- Disabling then enabling an account must preserve the account and all previously captured content.
-- A source-specific field missing from one source must not break the unified timeline or borrow a field from another source.
-- An unavailable OpenWatch bridge must produce a clear health state and must not permit a destructive fallback write to SQLite.
-- A per-account extra channel equal to the global Bark channel must result in one effective Bark route, not duplicate delivery.
+- 持仓：成本、仓位、关键位、止盈止损，以及与计划的关联。
+- 交易体系：方法论、战法、适用条件与执行规则。
+- 交易纪律：跨体系的全局风控与交易约束。
+
+## 评审重点
+
+- 历史内容若只有 `sent` 状态，必须显示「历史渠道明细未知」，不得推断 Bark 已投递。
+- 账号停用后再启用，必须保留账号及此前采集的全部内容。
+- 某个来源缺少专属字段时，不得破坏统一时间线，也不得借用其他来源的字段填补。
+- OpenWatch 管理桥不可用时，必须明确显示健康状态，不得退回到直接对 SQLite 做破坏性写入。
+- 账号额外配置的渠道和全局 Bark 重复时，只保留一条有效的 Bark 路由，不重复投递。
 
 ---
 
-### Task 1: Bootstrap the local Narrow Gate application
+### 任务 1：搭建窄门本地应用骨架
 
-**Files:**
-- Create: `apps/api/pyproject.toml`
-- Create: `apps/api/narrowgate/app.py`
-- Create: `apps/api/narrowgate/settings.py`
-- Create: `apps/web/package.json`
-- Create: `apps/web/src/main.tsx`
-- Create: `apps/web/src/App.tsx`
-- Test: `apps/api/tests/test_health.py`
+**文件：**
+- 新增：`apps/api/pyproject.toml`
+- 新增：`apps/api/narrowgate/app.py`
+- 新增：`apps/api/narrowgate/settings.py`
+- 新增：`apps/web/package.json`
+- 新增：`apps/web/src/main.tsx`
+- 新增：`apps/web/src/App.tsx`
+- 测试：`apps/api/tests/test_health.py`
 
-**Interfaces:**
-- Produces `GET /health` returning `{"status":"ok"}`.
-- Produces a local web shell with navigation entries for 观点、计划、持仓、战法、资讯; only 观点 is enabled.
+**接口：**
+- 提供 `GET /health`，返回 `{"status":"ok"}`。
+- 提供本地 Web 应用框架，一级导航仅保留「决策」。观点、资讯、计划和复盘作为「决策」的内部工作流；来源和博主的管理作为其内部管理入口。
 
-- [ ] **Step 1: Write the failing health endpoint test**
+- [ ] **步骤 1：编写健康检查接口测试（此时应失败）**
 
 ```python
 def test_health_returns_ok(client):
     assert client.get("/health").json() == {"status": "ok"}
 ```
 
-- [ ] **Step 2: Run the focused test to verify it fails**
+- [ ] **步骤 2：运行该测试，确认失败**
 
-Run: `pytest apps/api/tests/test_health.py -q`
+运行：`pytest apps/api/tests/test_health.py -q`
 
-Expected: FAIL because the Narrow Gate API does not exist.
+预期：失败，因为窄门 API 尚未实现。
 
-- [ ] **Step 3: Implement the settings loader and FastAPI application**
+- [ ] **步骤 3：实现配置加载和 FastAPI 应用**
 
-Implement `create_app() -> FastAPI` in `apps/api/narrowgate/app.py`. The app reads its local configuration from `settings.py` and binds only to localhost in the start command.
+在 `create_app() -> FastAPI` 中实现 `apps/api/narrowgate/app.py`。应用从 `settings.py` 读取本地配置，启动时仅绑定本机地址。
 
-- [ ] **Step 4: Implement the static web shell**
+- [ ] **步骤 4：实现静态 Web 应用框架**
 
-The shell labels non-viewpoint modules as coming soon and routes the active entry to the Opinion Center.
+将首页入口指向决策工作台，不在当前导航中展示持仓、交易体系或交易纪律。
 
-- [ ] **Step 5: Run focused API and web checks**
+- [ ] **步骤 5：运行 API 测试及前端构建**
 
-Run: `pytest apps/api/tests/test_health.py -q` and `npm run build --prefix apps/web`
+运行：`pytest apps/api/tests/test_health.py -q` 和 `npm run build --prefix apps/web`
 
-Expected: both pass.
+预期：两项均通过。
 
-### Task 2: Add a secret-free OpenWatch Admin Bridge
+### 任务 2：新增不暴露敏感信息的 OpenWatch 管理桥
 
-**Files:**
-- Create: `/Users/shawn/.claude/workspace/openwatch/openwatch_admin_bridge.py`
-- Modify: `/Users/shawn/.claude/workspace/openwatch/openwatch.py`
-- Create: `/Users/shawn/.claude/workspace/openwatch/tests/test_openwatch_admin_bridge.py`
+**文件：**
+- 新增：`/Users/shawn/.claude/workspace/openwatch/openwatch_admin_bridge.py`
+- 修改：`/Users/shawn/.claude/workspace/openwatch/openwatch.py`
+- 新增：`/Users/shawn/.claude/workspace/openwatch/tests/test_openwatch_admin_bridge.py`
 
-**Interfaces:**
-- Produces `GET /v1/sources`, `GET /v1/accounts`, `GET /v1/content`, and `GET /v1/health` on localhost.
-- Produces account `PATCH /v1/accounts/{source}/{account_id}` for enabled and interval changes only.
-- Produces no secret-bearing fields in any response.
+**接口：**
+- 在本机提供 `GET /v1/sources`、`GET /v1/accounts`、`GET /v1/content` 和 `GET /v1/health`。
+- 提供账号更新接口 `PATCH /v1/accounts/{source}/{account_id}`，仅支持修改启用状态和采集间隔。
+- 所有响应均不得包含承载敏感信息的字段。
 
-- [ ] **Step 1: Write failing bridge tests**
+- [ ] **步骤 1：编写管理桥测试（此时应失败）**
 
 ```python
 def test_accounts_hide_sensitive_configuration(client):
@@ -91,40 +97,40 @@ def test_accounts_hide_sensitive_configuration(client):
     assert "token" not in json.dumps(payload).lower()
 ```
 
-- [ ] **Step 2: Run bridge tests to verify they fail**
+- [ ] **步骤 2：运行管理桥测试，确认失败**
 
-Run: `python3 -m unittest tests/test_openwatch_admin_bridge.py -v`
+运行：`python3 -m unittest tests/test_openwatch_admin_bridge.py -v`
 
-Expected: FAIL because the bridge module and routes do not exist.
+预期：失败，因为管理桥模块及相关路由尚未实现。
 
-- [ ] **Step 3: Implement read adapters for all current sources**
+- [ ] **步骤 3：为现有各来源实现读取适配器**
 
-Implement source adapters that normalize the existing account and content tables into bridge DTOs while retaining `source_type`, `content_type`, raw body, timestamps, images, original URL, and delivery state.
+将现有账号表和内容表转换为统一的管理桥 DTO，同时保留 `source_type`、`content_type`、原文正文、时间戳、图片、原文链接和投递状态。
 
-- [ ] **Step 4: Implement controlled account and source mutations**
+- [ ] **步骤 4：实现受控的账号和来源配置变更**
 
-Route enable/disable and interval changes through existing OpenWatch control methods. Reject unsupported fields and never delete accounts or content.
+启停和采集间隔修改均通过 OpenWatch 现有控制方法执行。拒绝不支持的字段，不得删除账号或内容。
 
-- [ ] **Step 5: Run bridge tests and the existing OpenWatch suite**
+- [ ] **步骤 5：运行管理桥测试和 OpenWatch 现有测试套件**
 
-Run: `python3 -m unittest tests/test_openwatch_admin_bridge.py -v` and `python3 -m unittest discover -s tests -q`
+运行：`python3 -m unittest tests/test_openwatch_admin_bridge.py -v` 和 `python3 -m unittest discover -s tests -q`
 
-Expected: bridge tests pass; all pre-existing OpenWatch tests remain green.
+预期：管理桥测试通过，现有 OpenWatch 测试全部继续通过。
 
-### Task 3: Build the Opinion Center read model and API
+### 任务 3：实现决策工作台的情报查询模型和 API
 
-**Files:**
-- Create: `apps/api/narrowgate/openwatch_client.py`
-- Create: `apps/api/narrowgate/opinions.py`
-- Create: `apps/api/tests/test_opinions.py`
-- Modify: `apps/api/narrowgate/app.py`
+**文件：**
+- 新增：`apps/api/narrowgate/openwatch_client.py`
+- 新增：`apps/api/narrowgate/opinions.py`
+- 新增：`apps/api/tests/test_opinions.py`
+- 修改：`apps/api/narrowgate/app.py`
 
-**Interfaces:**
-- Consumes the bridge DTOs from Task 2.
-- Produces `GET /api/opinions/accounts`, `GET /api/opinions/content`, and `GET /api/opinions/health`.
-- Produces account state changes through `PATCH /api/opinions/accounts/{source}/{account_id}`.
+**接口：**
+- 使用任务 2 定义的管理桥 DTO。
+- 提供 `GET /api/opinions/accounts`、`GET /api/opinions/content` 和 `GET /api/opinions/health`。
+- 通过 `PATCH /api/opinions/accounts/{source}/{account_id}` 更新账号状态。
 
-- [ ] **Step 1: Write failing API tests for timeline isolation and health failures**
+- [ ] **步骤 1：编写 API 测试，覆盖时间线字段隔离与健康检查失败（此时应失败）**
 
 ```python
 def test_timeline_keeps_source_specific_content_fields(client):
@@ -133,42 +139,42 @@ def test_timeline_keeps_source_specific_content_fields(client):
     assert item["original_url"].startswith("https://")
 ```
 
-- [ ] **Step 2: Run focused tests to verify they fail**
+- [ ] **步骤 2：运行专项测试，确认失败**
 
-Run: `pytest apps/api/tests/test_opinions.py -q`
+运行：`pytest apps/api/tests/test_opinions.py -q`
 
-Expected: FAIL because the OpenWatch client and Opinion Center API do not exist.
+预期：失败，因为 OpenWatch 客户端和决策工作台的情报 API 尚未实现。
 
-- [ ] **Step 3: Implement the OpenWatch client and read model**
+- [ ] **步骤 3：实现 OpenWatch 客户端及查询模型**
 
-Implement typed DTO validation, pagination, source/account/time filters, and explicit `historical_channel_detail: "unknown"` for legacy delivery rows without channel-level data.
+实现带类型的 DTO 校验、分页，以及按来源、账号和时间筛选。对于没有渠道级数据的历史投递记录，显式返回 `historical_channel_detail: "unknown"`。
 
-- [ ] **Step 4: Implement account controls with optimistic-refresh-safe errors**
+- [ ] **步骤 4：实现账号控制，确保乐观刷新时能正确处理错误**
 
-Forward only enabled and interval fields to the bridge and return the bridge's canonical account representation.
+只向管理桥转发启用状态和采集间隔字段，并以管理桥返回的账号数据为准。
 
-- [ ] **Step 5: Run focused tests**
+- [ ] **步骤 5：运行专项测试**
 
-Run: `pytest apps/api/tests/test_opinions.py -q`
+运行：`pytest apps/api/tests/test_opinions.py -q`
 
-Expected: PASS.
+预期：通过。
 
-### Task 4: Implement the Opinion Center dashboard
+### 任务 4：实现决策工作台
 
-**Files:**
-- Create: `apps/web/src/features/opinions/OpinionCenter.tsx`
-- Create: `apps/web/src/features/opinions/AccountsTable.tsx`
-- Create: `apps/web/src/features/opinions/ContentTimeline.tsx`
-- Create: `apps/web/src/features/opinions/HealthPanel.tsx`
-- Create: `apps/web/src/features/opinions/api.ts`
-- Create: `apps/web/src/features/opinions/OpinionCenter.test.tsx`
-- Modify: `apps/web/src/App.tsx`
+**文件：**
+- 新增：`apps/web/src/features/opinions/OpinionCenter.tsx`
+- 新增：`apps/web/src/features/opinions/AccountsTable.tsx`
+- 新增：`apps/web/src/features/opinions/ContentTimeline.tsx`
+- 新增：`apps/web/src/features/opinions/HealthPanel.tsx`
+- 新增：`apps/web/src/features/opinions/api.ts`
+- 新增：`apps/web/src/features/opinions/OpinionCenter.test.tsx`
+- 修改：`apps/web/src/App.tsx`
 
-**Interfaces:**
-- Consumes Task 3 APIs.
-- Produces dashboard views for health, account management, raw-content timeline, and delivery status.
+**接口：**
+- 使用任务 3 提供的 API。
+- 提供昨日复盘、观点与资讯输入、今日计划、收盘复盘、健康状态、账号管理、原文时间线和投递状态视图。
 
-- [ ] **Step 1: Write failing component tests**
+- [ ] **步骤 1：编写组件测试（此时应失败）**
 
 ```tsx
 it("shows unknown legacy delivery detail instead of Bark success", async () => {
@@ -177,64 +183,64 @@ it("shows unknown legacy delivery detail instead of Bark success", async () => {
 })
 ```
 
-- [ ] **Step 2: Run the focused component test to verify it fails**
+- [ ] **步骤 2：运行该组件测试，确认失败**
 
-Run: `npm test --prefix apps/web -- OpinionCenter.test.tsx`
+运行：`npm test --prefix apps/web -- OpinionCenter.test.tsx`
 
-Expected: FAIL because the dashboard has not been implemented.
+预期：失败，因为控制台尚未实现。
 
-- [ ] **Step 3: Implement account, timeline, and health views**
+- [ ] **步骤 3：实现账号、时间线和健康状态视图**
 
-Show source-specific content without automatic semantic classification. Keep original links as explicit user actions; they must not turn a dashboard row into an unintended navigation.
+保留各来源的专属内容，不自动做语义分类。仅在用户主动点击原文链接时跳转，点击整行不得触发跳转。
 
-- [ ] **Step 4: Implement accessible controls and error states**
+- [ ] **步骤 4：实现无障碍操作控件和错误状态**
 
-Disable unsupported channel controls, show bridge unavailability clearly, and refresh the affected account after a successful mutation.
+禁用不受支持的渠道控件，明确显示管理桥不可用的状态，并在修改成功后刷新对应账号。
 
-- [ ] **Step 5: Run web tests and production build**
+- [ ] **步骤 5：运行前端测试及生产构建**
 
-Run: `npm test --prefix apps/web -- OpinionCenter.test.tsx` and `npm run build --prefix apps/web`
+运行：`npm test --prefix apps/web -- OpinionCenter.test.tsx` 和 `npm run build --prefix apps/web`
 
-Expected: both pass.
+预期：两项均通过。
 
-### Task 5: Add channel route configuration without a second sender
+### 任务 5：新增渠道路由配置，不引入第二套投递服务
 
-**Files:**
-- Modify: `/Users/shawn/.claude/workspace/openwatch/database.py`
-- Modify: `/Users/shawn/.claude/workspace/openwatch/notification.py`
-- Modify: `/Users/shawn/.claude/workspace/openwatch/openwatch_admin_bridge.py`
-- Create: `/Users/shawn/.claude/workspace/openwatch/tests/test_notification_routes.py`
-- Modify: `apps/api/narrowgate/opinions.py`
-- Modify: `apps/web/src/features/opinions/AccountsTable.tsx`
+**文件：**
+- 修改：`/Users/shawn/.claude/workspace/openwatch/database.py`
+- 修改：`/Users/shawn/.claude/workspace/openwatch/notification.py`
+- 修改：`/Users/shawn/.claude/workspace/openwatch/openwatch_admin_bridge.py`
+- 新增：`/Users/shawn/.claude/workspace/openwatch/tests/test_notification_routes.py`
+- 修改：`apps/api/narrowgate/opinions.py`
+- 修改：`apps/web/src/features/opinions/AccountsTable.tsx`
 
-**Interfaces:**
-- Produces `effective_channels = global_channels ∪ account_extra_channels` with stable deduplication.
-- Produces read and update routes for account extra channels.
-- Supports Bark only until another sender is registered.
+**接口：**
+- 按 `effective_channels = global_channels ∪ account_extra_channels` 计算有效渠道；去重时保持顺序稳定。
+- 提供账号额外渠道的读取和更新接口。
+- 注册其他投递组件之前，只支持 Bark。
 
-- [ ] **Step 1: Write failing route-resolution tests**
+- [ ] **步骤 1：编写路由计算测试（此时应失败）**
 
 ```python
 def test_account_bark_extra_does_not_duplicate_global_bark():
     assert effective_channels(["bark"], ["bark"]) == ["bark"]
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **步骤 2：运行测试，确认失败**
 
-Run: `python3 -m unittest tests/test_notification_routes.py -v`
+运行：`python3 -m unittest tests/test_notification_routes.py -v`
 
-Expected: FAIL because account-level channel routes do not exist.
+预期：失败，因为账号级渠道路由尚未实现。
 
-- [ ] **Step 3: Implement the route store and effective-channel resolver**
+- [ ] **步骤 3：实现路由存储和有效渠道计算**
 
-Persist only channel names and account mapping. Keep keys in existing channel configuration and reject a requested extra channel that has no registered sender.
+只持久化渠道名称及其与账号的映射；密钥继续存放在现有渠道配置中。若额外渠道没有已注册的投递组件，则拒绝该配置。
 
-- [ ] **Step 4: Use the resolver at notification dispatch**
+- [ ] **步骤 4：在通知投递时使用有效渠道计算结果**
 
-Preserve immediate raw-content delivery and record one channel-level outcome per effective channel.
+保留即时投递原文的行为，并为每个有效渠道记录一条投递结果。
 
-- [ ] **Step 5: Verify both systems**
+- [ ] **步骤 5：验证两个系统**
 
-Run: `python3 -m unittest discover -s tests -q`, `pytest apps/api/tests -q`, and `npm run build --prefix apps/web`
+运行：`python3 -m unittest discover -s tests -q`, `pytest apps/api/tests -q` 和 `npm run build --prefix apps/web`
 
-Expected: all pass; a repeated Bark route sends only once.
+预期：全部通过；重复配置的 Bark 路由只投递一次。
