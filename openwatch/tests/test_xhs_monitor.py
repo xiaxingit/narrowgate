@@ -9,23 +9,23 @@ from xhs_monitor import XhsMonitor
 import openwatch
 
 
-def note(note_id="note-1", title="一篇笔记", desc="笔记正文"):
+def note(note_id="note-1", title="一篇笔记", desc="笔记正文", published_at=1_000):
     return {
         "note_id": note_id,
         "title": title,
         "desc": desc,
         "cover_url": "https://image.example/note.jpg",
-        "published_at": 1_000,
+        "published_at": published_at,
     }
 
 
-def author_comment(comment_id="comment-1", note_id="note-1", content="作者的一条一级评论"):
+def author_comment(comment_id="comment-1", note_id="note-1", content="作者的一条一级评论", created_at=2_000):
     return {
         "comment_id": comment_id,
         "note_id": note_id,
         "user_id": "target-user",
         "content": content,
-        "created_at": 2_000,
+        "created_at": created_at,
         "note_title": "一篇笔记",
     }
 
@@ -74,6 +74,96 @@ class XhsMonitorTest(unittest.TestCase):
         self.assertTrue(self.db.was_xhs_note_recorded("note-1", "target-user"))
         self.assertTrue(self.db.was_xhs_comment_recorded("comment-1", "target-user"))
 
+    def test_first_snapshot_only_baselines_newest_two_notes(self):
+        result = self.monitor.process_snapshot("target-user", [
+            note("note-old", "历史笔记", published_at=100),
+            note("note-1", "一篇笔记", published_at=2_000),
+            note("note-2", "另一篇", published_at=3_000),
+        ], [author_comment("comment-old", "note-old"), author_comment("comment-1", "note-1")])
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["notes_sent"], 0)
+        self.assertTrue(self.db.was_xhs_note_recorded("note-2", "target-user"))
+        self.assertTrue(self.db.was_xhs_note_recorded("note-1", "target-user"))
+        self.assertFalse(self.db.was_xhs_note_recorded("note-old", "target-user"))
+        self.assertTrue(self.db.was_xhs_comment_recorded("comment-1", "target-user"))
+        self.assertFalse(self.db.was_xhs_comment_recorded("comment-old", "target-user"))
+
+    def test_snapshot_ignores_history_beyond_latest_two_notes_and_their_comments(self):
+        self.monitor.process_snapshot("target-user", [note("note-1", "基线", published_at=1_000)], [])
+
+        result = self.monitor.process_snapshot("target-user", [
+            note("note-old", "历史笔记", published_at=500),
+            note("note-1", "基线", published_at=1_000),
+            note("note-3", "第三篇", published_at=3_000),
+            note("note-2", "第二篇", published_at=2_000),
+        ], [
+            author_comment("comment-old", "note-old"),
+            author_comment("comment-2", "note-2"),
+            author_comment("comment-3", "note-3"),
+        ], now=3_100)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["notes_sent"], 2)
+        self.assertEqual([item[0]["note_id"] for item in self.notifier.notes], ["note-2", "note-3"])
+        self.assertEqual([item[0]["comment_id"] for item in self.notifier.comments], ["comment-2", "comment-3"])
+        self.assertFalse(self.db.was_xhs_note_recorded("note-old", "target-user"))
+        self.assertFalse(self.db.was_xhs_comment_recorded("comment-old", "target-user"))
+
+    def test_new_note_is_delivered_while_unseen_older_notes_stay_silent(self):
+        self.monitor.process_snapshot("target-user", [
+            note("note-2", "11.20", published_at=1_795_072_007_000),
+            note("note-1", "11.19", published_at=1_794_000_000_000),
+        ], [])
+
+        result = self.monitor.process_snapshot("target-user", [
+            note("note-4", "新笔记", published_at=1_796_000_000_000),
+            note("note-2", "11.20", published_at=1_795_072_007_000),
+            note("note-3", "从未记录的旧笔记", published_at=1_794_500_000_000),
+            note("note-1", "11.19", published_at=1_794_000_000_000),
+        ], [
+            author_comment("comment-old", "note-1"),
+            author_comment("comment-new", "note-4", created_at=1_796_000_030_000),
+        ], now=1_796_000_060.0)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual([item[0]["note_id"] for item in self.notifier.notes], ["note-4"])
+        self.assertEqual([item[0]["comment_id"] for item in self.notifier.comments], ["comment-new"])
+        self.assertFalse(self.db.was_xhs_note_recorded("note-3", "target-user"))
+        self.assertFalse(self.db.was_xhs_comment_recorded("comment-old", "target-user"))
+
+    def test_unseen_history_outside_the_freshness_window_stays_silent(self):
+        self.monitor.process_snapshot(
+            "target-user", [note("note-2", "11.20", published_at=1_795_072_007_000)], [], now=1_796_000_000.0,
+        )
+
+        result = self.monitor.process_snapshot("target-user", [
+            note("note-3", "新笔记", published_at=1_795_999_900_000),
+            note("note-2", "11.20", published_at=1_795_072_007_000),
+        ], [
+            author_comment("comment-old", "note-2", created_at=1_795_143_400_000),
+            author_comment("comment-new", "note-3", created_at=1_795_999_930_000),
+        ], now=1_796_000_000.0)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual([item[0]["note_id"] for item in self.notifier.notes], ["note-3"])
+        self.assertEqual([item[0]["comment_id"] for item in self.notifier.comments], ["comment-new"])
+        self.assertTrue(self.db.was_xhs_note_recorded("note-3", "target-user"))
+        self.assertTrue(self.db.was_xhs_comment_recorded("comment-new", "target-user"))
+        self.assertTrue(self.db.was_xhs_comment_recorded("comment-old", "target-user"))
+        row = self.db.execute_query(
+            "SELECT delivery_state FROM xhs_comments WHERE comment_id = ? AND user_id = ?",
+            ("comment-old", "target-user"),
+        )[0]
+        self.assertEqual(row["delivery_state"], "baseline")
+
+        self.monitor.process_snapshot("target-user", [
+            note("note-3", "新笔记", published_at=1_795_999_900_000),
+            note("note-2", "11.20", published_at=1_795_072_007_000),
+        ], [author_comment("comment-old", "note-2", created_at=1_795_143_400_000)], now=1_796_000_060.0)
+        self.assertEqual(len(self.notifier.notes), 1)
+        self.assertEqual(len(self.notifier.comments), 1)
+
     def test_empty_snapshot_does_not_complete_baseline(self):
         result = self.monitor.process_snapshot("target-user", [], [])
 
@@ -95,15 +185,15 @@ class XhsMonitorTest(unittest.TestCase):
         self.assertTrue(self.db.was_xhs_comment_recorded("comment-2", "target-user"))
 
     def test_later_new_note_is_delivered_once(self):
-        self.monitor.process_snapshot("target-user", [note()], [])
+        self.monitor.process_snapshot("target-user", [note()], [], now=2_100)
 
-        result = self.monitor.process_snapshot("target-user", [note("note-2", "新笔记")], [])
+        result = self.monitor.process_snapshot("target-user", [note("note-2", "新笔记")], [], now=2_100)
         self.assertTrue(result["ok"])
         self.assertEqual(result["notes_sent"], 1)
         self.assertEqual(self.notifier.notes[0][0]["note_id"], "note-2")
         self.assertEqual(self.notifier.notes[0][1], "CC不吃香菇")
 
-        self.monitor.process_snapshot("target-user", [note("note-2", "新笔记")], [])
+        self.monitor.process_snapshot("target-user", [note("note-2", "新笔记")], [], now=2_100)
         self.assertEqual(len(self.notifier.notes), 1)
 
     def test_existing_note_is_enriched_when_detail_body_arrives(self):
@@ -120,14 +210,14 @@ class XhsMonitorTest(unittest.TestCase):
         self.assertEqual(self.notifier.notes, [])
 
     def test_only_target_users_top_level_comment_is_delivered(self):
-        self.monitor.process_snapshot("target-user", [note()], [])
+        self.monitor.process_snapshot("target-user", [note()], [], now=2_100)
         foreign_comment = author_comment("foreign")
         foreign_comment["user_id"] = "other-user"
         reply = author_comment("reply")
         reply["is_top_level"] = False
 
         result = self.monitor.process_snapshot(
-            "target-user", [note()], [foreign_comment, reply, author_comment("comment-2")],
+            "target-user", [note()], [foreign_comment, reply, author_comment("comment-2")], now=2_100,
         )
 
         self.assertTrue(result["ok"])
@@ -137,15 +227,15 @@ class XhsMonitorTest(unittest.TestCase):
         self.assertFalse(self.db.was_xhs_comment_recorded("reply", "target-user"))
 
     def test_failed_delivery_is_not_recorded_and_retries(self):
-        self.monitor.process_snapshot("target-user", [note()], [])
+        self.monitor.process_snapshot("target-user", [note()], [], now=2_100)
         self.notifier.succeeds = False
 
-        failed = self.monitor.process_snapshot("target-user", [note("note-2")], [])
+        failed = self.monitor.process_snapshot("target-user", [note("note-2")], [], now=2_100)
         self.assertFalse(failed["ok"])
         self.assertFalse(self.db.was_xhs_note_recorded("note-2", "target-user"))
 
         self.notifier.succeeds = True
-        retried = self.monitor.process_snapshot("target-user", [note("note-2")], [])
+        retried = self.monitor.process_snapshot("target-user", [note("note-2")], [], now=2_100)
         self.assertTrue(retried["ok"])
         self.assertEqual(len(self.notifier.notes), 2)
 

@@ -20,6 +20,8 @@ from xhs_cdp_collector import XhsCdpCollector
 
 
 DEFAULT_INTERVAL_SECONDS = 300
+MAX_LATEST_NOTES = 2
+MAX_ALERT_AGE_SECONDS = 24 * 60 * 60
 
 
 class XhsMonitor:
@@ -74,6 +76,30 @@ class XhsMonitor:
         )
 
     @staticmethod
+    def _latest_notes(notes: List[Dict[str, Any]], limit: int = MAX_LATEST_NOTES) -> List[Dict[str, Any]]:
+        """Only the newest notes are monitored; older snapshot entries are history."""
+        def published_at(item: Dict[str, Any]) -> int:
+            try:
+                return int(item.get("published_at") or 0)
+            except (TypeError, ValueError):
+                return 0
+        ordered = sorted(enumerate(notes), key=lambda pair: (-published_at(pair[1]), pair[0]))
+        return [item for _index, item in ordered[:limit]]
+
+    @staticmethod
+    def _is_recent(item: Dict[str, Any], key: str, now: float) -> bool:
+        """Unseen items older than the alert window are history and stay silent."""
+        try:
+            created_at = float(item.get(key) or 0)
+        except (TypeError, ValueError):
+            return False
+        if created_at <= 0:
+            return False
+        if created_at > 1e11:
+            created_at /= 1000.0
+        return now - created_at <= MAX_ALERT_AGE_SECONDS
+
+    @staticmethod
     def _sort(items: Iterable[Dict[str, Any]], key: str) -> List[Dict[str, Any]]:
         def value(item: Dict[str, Any]) -> int:
             try:
@@ -82,17 +108,19 @@ class XhsMonitor:
                 return 0
         return sorted(items, key=value)
 
-    def process_snapshot(self, user_id: str, notes: Any, comments: Any) -> Dict[str, Any]:
+    def process_snapshot(self, user_id: str, notes: Any, comments: Any, now: Optional[float] = None) -> Dict[str, Any]:
         account = self.db.get_xhs_account(user_id)
         if not account or not account.get("enabled"):
             return {"ok": False, "reason": "unknown_or_disabled_account", "notes_sent": 0, "comments_sent": 0}
         if not isinstance(notes, list) or not isinstance(comments, list):
             return {"ok": False, "reason": "invalid_snapshot", "notes_sent": 0, "comments_sent": 0}
 
-        clean_notes = [item for item in notes if self._valid_note(item)]
+        clean_notes = self._latest_notes([item for item in notes if self._valid_note(item)])
+        latest_note_ids = {str(item["note_id"]) for item in clean_notes}
         clean_comments = [
             item for item in comments
             if self._valid_author_top_level_comment(item, user_id)
+            and str(item.get("note_id") or "") in latest_note_ids
         ]
         if not account.get("baseline_ready"):
             if not clean_notes:
@@ -104,12 +132,16 @@ class XhsMonitor:
             self.db.mark_xhs_baseline_ready(user_id)
             return {"ok": True, "notes_sent": 0, "comments_sent": 0, "baselined": True}
 
+        now = time.time() if now is None else now
         notes_sent = comments_sent = 0
         success = True
         for item in self._sort(clean_notes, "published_at"):
             note_id = str(item["note_id"])
             serialized = json.dumps(item, ensure_ascii=False)
             self.db.enrich_xhs_note_data(note_id, user_id, serialized)
+            if not self._is_recent(item, "published_at", now):
+                self.db.record_xhs_note_baseline(note_id, user_id, serialized)
+                continue
             if not self.db.claim_xhs_note(note_id, user_id, serialized):
                 continue
             if not self.notifier.send_xhs_note(item, account["account_name"]):
@@ -123,7 +155,11 @@ class XhsMonitor:
 
         for item in self._sort(clean_comments, "created_at"):
             comment_id = str(item["comment_id"])
-            if not self.db.claim_xhs_comment(comment_id, user_id, str(item["note_id"]), json.dumps(item, ensure_ascii=False)):
+            serialized = json.dumps(item, ensure_ascii=False)
+            if not self._is_recent(item, "created_at", now):
+                self.db.record_xhs_comment_baseline(comment_id, user_id, str(item["note_id"]), serialized)
+                continue
+            if not self.db.claim_xhs_comment(comment_id, user_id, str(item["note_id"]), serialized):
                 continue
             if not self.notifier.send_xhs_author_comment(item, account["account_name"]):
                 self.db.release_xhs_comment_claim(comment_id, user_id)

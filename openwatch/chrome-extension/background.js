@@ -12,8 +12,7 @@ const XHS_POLL_ALARM = "openwatch-xhs-poll";
 const XHS_HOME = "https://www.xiaohongshu.com/";
 const XHS_PROFILE_COLLECTOR_TAB_KEY = "xhsProfileCollectorTabId";
 const XHS_DETAIL_COLLECTOR_TAB_KEY = "xhsDetailCollectorTabId";
-const XHS_DETAIL_CURSOR_KEY_PREFIX = "xhsDetailCursor:v4:";
-const XHS_DETAIL_BATCH_SIZE = 2;
+const XHS_LATEST_NOTE_LIMIT = 2;
 const WEIBO_BRIDGE_BASE = "http://127.0.0.1:18768";
 const WEIBO_POLL_ALARM = "openwatch-weibo-poll";
 const WEIBO_COLLECTOR_TAB_KEY = "weiboCollectorTabId";
@@ -920,16 +919,11 @@ function notesWithXhsDetailLink(notes) {
   });
 }
 
-function rotateXhsDetailCandidates(notes, cursor, batchSize = XHS_DETAIL_BATCH_SIZE) {
-  const candidates = notesWithXhsDetailLink(notes)
-    .sort((left, right) => Number(right.published_at || 0) - Number(left.published_at || 0));
-  if (!candidates.length) {
-    return { notes: [], nextCursor: 0 };
-  }
-  const start = Math.max(0, Number(cursor) || 0) % candidates.length;
-  const count = Math.min(Math.max(1, batchSize), candidates.length);
-  const selected = Array.from({ length: count }, (_value, offset) => candidates[(start + offset) % candidates.length]);
-  return { notes: selected, nextCursor: (start + count) % candidates.length };
+function latestXhsNotes(notes, limit = XHS_LATEST_NOTE_LIMIT) {
+  return (notes || [])
+    .filter((note) => note && note.note_id)
+    .sort((left, right) => Number(right.published_at || 0) - Number(left.published_at || 0))
+    .slice(0, Math.max(0, limit));
 }
 
 async function collectXhsJob(job) {
@@ -942,15 +936,12 @@ async function collectXhsJob(job) {
       await reportXhsStatus("profile_failed", 0, 0);
       return { status: "profile_error", reason: profile && profile.reason || "profile_collection_failed" };
     }
-    const notes = Array.isArray(profile.notes) ? profile.notes.filter((note) => note && note.note_id) : [];
+    const notes = latestXhsNotes(profile.notes);
     await reportXhsStatus("profile_collected", notes.length, 0, profile.response_note_count, profile.dom_note_count);
     const comments = [];
     const detailDiagnostics = { response_count: 0, matched_count: 0, body_count: 0, html_note_count: 0, html_body_count: 0 };
-    const cursorKey = `${XHS_DETAIL_CURSOR_KEY_PREFIX}${job.user_id}`;
-    const stored = await chrome.storage.local.get(cursorKey);
-    const detailCandidates = rotateXhsDetailCandidates(notes, stored[cursorKey]);
-    await chrome.storage.local.set({ [cursorKey]: detailCandidates.nextCursor });
-    for (const note of detailCandidates.notes) {
+    const detailCandidates = notesWithXhsDetailLink(notes);
+    for (const note of detailCandidates) {
       const navigateUrl = note.navigate_url;
       await sendXhsTabMessage(tab.id, { type: "XHS_RESET_CAPTURE" });
       tab = await chrome.tabs.update(tab.id, { url: navigateUrl, active: false, pinned: true });
@@ -1197,7 +1188,7 @@ if (typeof module !== "undefined") {
       waitForXhsPage,
       notesWithXhsDetailLink,
       isXhsProfileUrlForUser,
-      rotateXhsDetailCandidates,
+      latestXhsNotes,
       collectXhsJob,
       pollXhsJobs,
       weiboProfileUrl,

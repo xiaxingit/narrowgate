@@ -274,13 +274,14 @@ const background = require("../chrome-extension/background.js");
     [{ note_id: "with-token", navigate_url: "https://www.xiaohongshu.com/explore/with-token?xsec_token=temporary" }],
   );
 
-  const rotated = background._test.rotateXhsDetailCandidates([
-    { note_id: "newest", published_at: 3, navigate_url: "https://www.xiaohongshu.com/explore/newest?xsec_token=temporary" },
-    { note_id: "middle", published_at: 2, navigate_url: "https://www.xiaohongshu.com/explore/middle?xsec_token=temporary" },
-    { note_id: "oldest", published_at: 1, navigate_url: "https://www.xiaohongshu.com/explore/oldest?xsec_token=temporary" },
-  ], 2, 2);
-  assert.deepStrictEqual(rotated.notes.map((note) => note.note_id), ["oldest", "newest"]);
-  assert.strictEqual(rotated.nextCursor, 1);
+  const latest = background._test.latestXhsNotes([
+    { note_id: "oldest", published_at: 1 },
+    { note_id: "newest", published_at: 3 },
+    { note_id: "dom-only", published_at: 0 },
+    { note_id: "middle", published_at: 2 },
+  ]);
+  assert.deepStrictEqual(latest.map((note) => note.note_id), ["newest", "middle"]);
+  assert.strictEqual(latest.length, 2);
 
   assert.strictEqual(
     background._test.isXhsProfileUrlForUser(
@@ -316,4 +317,6 @@ const background = require("../chrome-extension/background.js");
   const source = fs.readFileSync(path.join(__dirname, "../chrome-extension/background.js"), "utf8");
   const collectXhsJobBody = source.slice(source.indexOf("async function collectXhsJob"), source.indexOf("async function reportXhsStatus"));
   assert.ok(!collectXhsJobBody.includes("prepareXhsDetailCollectorTab()"), "XHS must reuse its fixed profile tab instead of opening a second detail tab");
+  assert.ok(collectXhsJobBody.includes("latestXhsNotes("), "XHS must only collect the latest notes");
+  assert.ok(!collectXhsJobBody.includes("xhsDetailCursor"), "XHS must not resume a crawl through historical notes");
 })();
