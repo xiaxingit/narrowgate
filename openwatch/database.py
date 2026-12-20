@@ -191,6 +191,38 @@ CREATE TABLE IF NOT EXISTS weibo_posts (
 )
 """
 
+CREATE_DOUYIN_ACCOUNTS_TABLE = """
+CREATE TABLE IF NOT EXISTS douyin_accounts (
+    sec_uid TEXT PRIMARY KEY,
+    account_name TEXT NOT NULL,
+    profile_url TEXT NOT NULL,
+    enabled INTEGER DEFAULT 1,
+    interval_seconds INTEGER DEFAULT 300,
+    baseline_ready INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+CREATE_DOUYIN_VIDEOS_TABLE = """
+CREATE TABLE IF NOT EXISTS douyin_videos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    aweme_id TEXT NOT NULL,
+    sec_uid TEXT NOT NULL,
+    video_data TEXT,
+    delivery_state TEXT NOT NULL DEFAULT 'sent',
+    claimed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    sent_at TIMESTAMP,
+    transcript TEXT,
+    transcript_source TEXT,
+    summary_data TEXT,
+    analysis_state TEXT,
+    analysis_error TEXT,
+    analysis_updated_at TIMESTAMP,
+    UNIQUE(aweme_id, sec_uid)
+)
+"""
+
 CREATE_TAOGUBA_ACCOUNTS_TABLE = """
 CREATE TABLE IF NOT EXISTS taoguba_accounts (
     blog_id TEXT PRIMARY KEY,
@@ -262,6 +294,9 @@ CREATE_INDEXES = [
     ,"CREATE INDEX IF NOT EXISTS idx_xhs_comments_user_id ON xhs_comments(user_id)"
     ,"CREATE INDEX IF NOT EXISTS idx_weibo_accounts_enabled ON weibo_accounts(enabled)"
     ,"CREATE INDEX IF NOT EXISTS idx_weibo_posts_uid ON weibo_posts(uid)"
+    ,"CREATE INDEX IF NOT EXISTS idx_douyin_accounts_enabled ON douyin_accounts(enabled)"
+    ,"CREATE INDEX IF NOT EXISTS idx_douyin_videos_sec_uid ON douyin_videos(sec_uid)"
+    ,"CREATE INDEX IF NOT EXISTS idx_douyin_videos_analysis_state ON douyin_videos(analysis_state)"
     ,"CREATE INDEX IF NOT EXISTS idx_taoguba_accounts_enabled ON taoguba_accounts(enabled)"
     ,"CREATE INDEX IF NOT EXISTS idx_taoguba_posts_blog_id ON taoguba_posts(blog_id)"
     ,"CREATE INDEX IF NOT EXISTS idx_taoguba_replies_blog_id ON taoguba_replies(blog_id)"
@@ -304,6 +339,8 @@ class DatabaseManager:
                 cursor.execute(CREATE_XHS_COMMENTS_TABLE)
                 cursor.execute(CREATE_WEIBO_ACCOUNTS_TABLE)
                 cursor.execute(CREATE_WEIBO_POSTS_TABLE)
+                cursor.execute(CREATE_DOUYIN_ACCOUNTS_TABLE)
+                cursor.execute(CREATE_DOUYIN_VIDEOS_TABLE)
                 cursor.execute(CREATE_TAOGUBA_ACCOUNTS_TABLE)
                 cursor.execute(CREATE_TAOGUBA_POSTS_TABLE)
                 cursor.execute(CREATE_TAOGUBA_REPLIES_TABLE)
@@ -1045,6 +1082,135 @@ class DatabaseManager:
             return self.execute_update(
                 "INSERT OR IGNORE INTO weibo_posts (post_id, uid, post_data, delivery_state, claimed_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
                 (post_id, uid, post_data, state),
+            ) == 1
+        except sqlite3.Error:
+            return False
+
+    # ==================== 抖音监控方法 ====================
+
+    def add_douyin_account(self, sec_uid: str, account_name: str, profile_url: str, interval_seconds: int = 300) -> bool:
+        if not sec_uid or not account_name or not profile_url or interval_seconds <= 0:
+            return False
+        try:
+            self.execute_update(
+                "INSERT OR IGNORE INTO douyin_accounts (sec_uid, account_name, profile_url, interval_seconds) VALUES (?, ?, ?, ?)",
+                (sec_uid, account_name, profile_url, interval_seconds),
+            )
+            return True
+        except sqlite3.Error:
+            return False
+
+    def get_douyin_account(self, sec_uid: str) -> Optional[Dict[str, Any]]:
+        if not sec_uid:
+            return None
+        rows = self.execute_query("SELECT * FROM douyin_accounts WHERE sec_uid = ?", (sec_uid,))
+        return rows[0] if rows else None
+
+    def get_douyin_accounts(self, enabled_only: bool = True) -> List[Dict[str, Any]]:
+        query = "SELECT * FROM douyin_accounts"
+        if enabled_only:
+            query += " WHERE enabled = 1"
+        return self.execute_query(query + " ORDER BY created_at")
+
+    def set_douyin_account_enabled(self, sec_uid: str, enabled: int) -> bool:
+        return self.execute_update(
+            "UPDATE douyin_accounts SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE sec_uid = ?",
+            (enabled, sec_uid),
+        ) == 1
+
+    def set_douyin_account_interval(self, sec_uid: str, interval_seconds: int) -> bool:
+        if interval_seconds <= 0:
+            return False
+        return self.execute_update(
+            "UPDATE douyin_accounts SET interval_seconds = ?, updated_at = CURRENT_TIMESTAMP WHERE sec_uid = ?",
+            (interval_seconds, sec_uid),
+        ) == 1
+
+    def mark_douyin_baseline_ready(self, sec_uid: str) -> bool:
+        return self.execute_update(
+            "UPDATE douyin_accounts SET baseline_ready = 1, updated_at = CURRENT_TIMESTAMP WHERE sec_uid = ?",
+            (sec_uid,),
+        ) == 1
+
+    def record_douyin_video_baseline(self, aweme_id: str, sec_uid: str, video_data: str) -> bool:
+        return self._record_douyin_video(aweme_id, sec_uid, video_data, "baseline")
+
+    def claim_douyin_video(self, aweme_id: str, sec_uid: str, video_data: str) -> bool:
+        return self._record_douyin_video(aweme_id, sec_uid, video_data, "pending")
+
+    def mark_douyin_video_sent(self, aweme_id: str, sec_uid: str) -> bool:
+        return self.execute_update(
+            "UPDATE douyin_videos SET delivery_state = 'sent', sent_at = CURRENT_TIMESTAMP WHERE aweme_id = ? AND sec_uid = ? AND delivery_state = 'pending'",
+            (aweme_id, sec_uid),
+        ) == 1
+
+    def release_douyin_video_claim(self, aweme_id: str, sec_uid: str) -> bool:
+        return self.execute_update(
+            "DELETE FROM douyin_videos WHERE aweme_id = ? AND sec_uid = ? AND delivery_state = 'pending'",
+            (aweme_id, sec_uid),
+        ) == 1
+
+    def was_douyin_video_recorded(self, aweme_id: str, sec_uid: str) -> bool:
+        return bool(self.execute_query(
+            "SELECT 1 FROM douyin_videos WHERE aweme_id = ? AND sec_uid = ? LIMIT 1",
+            (aweme_id, sec_uid),
+        ))
+
+    def get_douyin_video(self, aweme_id: str, sec_uid: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        if not aweme_id:
+            return None
+        if sec_uid:
+            rows = self.execute_query("SELECT * FROM douyin_videos WHERE aweme_id = ? AND sec_uid = ?", (aweme_id, sec_uid))
+        else:
+            rows = self.execute_query("SELECT * FROM douyin_videos WHERE aweme_id = ? ORDER BY id DESC LIMIT 1", (aweme_id,))
+        return rows[0] if rows else None
+
+    def enqueue_douyin_analysis(self, aweme_id: str, sec_uid: str) -> bool:
+        return self.execute_update(
+            "UPDATE douyin_videos SET analysis_state = 'pending', analysis_updated_at = CURRENT_TIMESTAMP WHERE aweme_id = ? AND sec_uid = ? AND analysis_state IS NULL",
+            (aweme_id, sec_uid),
+        ) == 1
+
+    def claim_pending_douyin_analysis(self) -> Optional[Dict[str, Any]]:
+        rows = self.execute_query(
+            "SELECT * FROM douyin_videos WHERE analysis_state = 'pending' ORDER BY id LIMIT 1",
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        changed = self.execute_update(
+            "UPDATE douyin_videos SET analysis_state = 'processing', analysis_updated_at = CURRENT_TIMESTAMP WHERE aweme_id = ? AND sec_uid = ? AND analysis_state = 'pending'",
+            (row["aweme_id"], row["sec_uid"]),
+        )
+        return row if changed == 1 else None
+
+    def list_douyin_analysis_candidates(self) -> List[Dict[str, Any]]:
+        return self.execute_query(
+            "SELECT * FROM douyin_videos WHERE analysis_state IN ('pending', 'processing', 'transcript_only', 'failed') ORDER BY id",
+        )
+
+    def finish_douyin_analysis(
+        self,
+        aweme_id: str,
+        sec_uid: str,
+        state: str,
+        transcript: str = "",
+        transcript_source: str = "",
+        summary_data: str = "",
+        error: str = "",
+    ) -> bool:
+        return self.execute_update(
+            "UPDATE douyin_videos SET analysis_state = ?, transcript = ?, transcript_source = ?, summary_data = ?, analysis_error = ?, analysis_updated_at = CURRENT_TIMESTAMP WHERE aweme_id = ? AND sec_uid = ?",
+            (state, transcript, transcript_source, summary_data, error, aweme_id, sec_uid),
+        ) == 1
+
+    def _record_douyin_video(self, aweme_id: str, sec_uid: str, video_data: str, state: str) -> bool:
+        if not aweme_id or not sec_uid:
+            return False
+        try:
+            return self.execute_update(
+                "INSERT OR IGNORE INTO douyin_videos (aweme_id, sec_uid, video_data, delivery_state, claimed_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
+                (aweme_id, sec_uid, video_data, state),
             ) == 1
         except sqlite3.Error:
             return False

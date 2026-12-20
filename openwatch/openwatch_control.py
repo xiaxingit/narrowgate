@@ -19,6 +19,7 @@ SOURCE_LABELS = {
     "mangeyun-wechat": "com.user.openwatch-mangeyun-wechat",
     "xhs": "com.user.openwatch-xhs",
     "weibo": "com.user.openwatch-weibo",
+    "douyin": "com.user.openwatch-douyin",
     "taoguba": "com.user.openwatch-taoguba",
 }
 

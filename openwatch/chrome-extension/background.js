@@ -16,9 +16,14 @@ const XHS_LATEST_NOTE_LIMIT = 2;
 const WEIBO_BRIDGE_BASE = "http://127.0.0.1:18768";
 const WEIBO_POLL_ALARM = "openwatch-weibo-poll";
 const WEIBO_COLLECTOR_TAB_KEY = "weiboCollectorTabId";
+const DOUYIN_BRIDGE_BASE = "http://127.0.0.1:18769";
+const DOUYIN_POLL_ALARM = "openwatch-douyin-poll";
+const DOUYIN_HOME = "https://www.douyin.com/";
+const DOUYIN_COLLECTOR_TAB_KEY = "douyinCollectorTabId";
 let pollInFlight = false;
 let xhsPollInFlight = false;
 let weiboPollInFlight = false;
+let douyinPollInFlight = false;
 
 chrome.runtime.onInstalled.addListener(() => {
   schedulePolling();
@@ -27,6 +32,8 @@ chrome.runtime.onInstalled.addListener(() => {
   pollXhsJobs();
   scheduleWeiboPolling();
   pollWeiboJobs();
+  scheduleDouyinPolling();
+  pollDouyinJobs();
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -36,6 +43,8 @@ chrome.runtime.onStartup.addListener(() => {
   pollXhsJobs();
   scheduleWeiboPolling();
   pollWeiboJobs();
+  scheduleDouyinPolling();
+  pollDouyinJobs();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -47,6 +56,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
   if (alarm.name === WEIBO_POLL_ALARM) {
     pollWeiboJobs();
+  }
+  if (alarm.name === DOUYIN_POLL_ALARM) {
+    pollDouyinJobs();
   }
 });
 
@@ -63,7 +75,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === "RUN_NOW") {
-    Promise.all([pollJobs(), pollXhsJobs()]).then(() => sendResponse({ ok: true }));
+    Promise.all([pollJobs(), pollXhsJobs(), pollDouyinJobs()]).then(() => sendResponse({ ok: true }));
     return true;
   }
 
@@ -102,6 +114,13 @@ function scheduleXhsPolling() {
 function scheduleWeiboPolling() {
   chrome.alarms.create(WEIBO_POLL_ALARM, {
     delayInMinutes: 0.3,
+    periodInMinutes: 0.5,
+  });
+}
+
+function scheduleDouyinPolling() {
+  chrome.alarms.create(DOUYIN_POLL_ALARM, {
+    delayInMinutes: 0.4,
     periodInMinutes: 0.5,
   });
 }
@@ -1149,6 +1168,213 @@ async function pollWeiboJobs() {
   }
 }
 
+function douyinProfileUrl(secUid) {
+  return `${DOUYIN_HOME}user/${encodeURIComponent(String(secUid || ""))}`;
+}
+
+function isDouyinProfileUrlForUser(url, secUid) {
+  try {
+    const value = new URL(String(url || ""));
+    return value.origin === "https://www.douyin.com"
+      && value.pathname === `/user/${encodeURIComponent(String(secUid || ""))}`;
+  } catch (_error) {
+    return false;
+  }
+}
+
+async function hasDouyinSessionCookie() {
+  if (!chrome.cookies || typeof chrome.cookies.get !== "function") {
+    return true;
+  }
+  try {
+    const cookie = await chrome.cookies.get({ url: DOUYIN_HOME, name: "sessionid" });
+    return Boolean(cookie && cookie.value);
+  } catch (_error) {
+    return true;
+  }
+}
+
+async function getStoredDouyinCollectorTab() {
+  const data = await chrome.storage.local.get(DOUYIN_COLLECTOR_TAB_KEY);
+  const tabId = data[DOUYIN_COLLECTOR_TAB_KEY];
+  if (!tabId || !chrome.tabs.get) {
+    return null;
+  }
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    return String(tab && tab.url || "").startsWith(DOUYIN_HOME) ? tab : null;
+  } catch (_error) {
+    await chrome.storage.local.set({ [DOUYIN_COLLECTOR_TAB_KEY]: null });
+    return null;
+  }
+}
+
+async function waitForDouyinPage(tab, secUid) {
+  if (!tab || !tab.id) {
+    throw new Error("missing Douyin tab");
+  }
+  let current = tab;
+  for (let index = 0; index < 30; index += 1) {
+    if (isDouyinProfileUrlForUser(current && current.url, secUid) && (
+      !current.status || current.status === "complete" || index >= 2
+    )) {
+      return current;
+    }
+    await delay(500);
+    current = await chrome.tabs.get(tab.id);
+  }
+  throw new Error("Douyin profile page did not load");
+}
+
+async function prepareDouyinCollectorTab(secUid) {
+  const url = douyinProfileUrl(secUid);
+  let tab = await getStoredDouyinCollectorTab();
+  if (!tab) {
+    const windowId = await getCollectorWindowId();
+    if (!windowId) {
+      throw new Error("no normal Chrome window available for Douyin collector tab");
+    }
+    tab = await chrome.tabs.create({ url, windowId, active: false, pinned: true });
+  } else if (sameUrlWithoutHash(tab.url || "", url)) {
+    await chrome.tabs.reload(tab.id);
+    tab = await chrome.tabs.get(tab.id);
+  } else {
+    try {
+      await sendTabMessage(tab.id, { type: "DOUYIN_RESET_CAPTURE" });
+    } catch (_error) {
+      // Reset is best-effort; the content script is injected on the next page load.
+    }
+    tab = await chrome.tabs.update(tab.id, { url, active: false, pinned: true });
+  }
+  await chrome.storage.local.set({ [DOUYIN_COLLECTOR_TAB_KEY]: tab.id });
+  return waitForDouyinPage(tab, secUid);
+}
+
+async function ensureDouyinContentScript(tabId) {
+  try {
+    await sendTabMessage(tabId, { type: "DOUYIN_PING" });
+    return;
+  } catch (_error) {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["douyin_hook.js"], world: "MAIN" });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["douyin_content.js"] });
+  }
+}
+
+function safeDouyinVideo(item) {
+  return {
+    aweme_id: String(item && item.aweme_id || "").trim(),
+    desc: String(item && item.desc || "").trim(),
+    create_time: Number(item && item.create_time) || 0,
+    media_type: String(item && item.media_type || "video") === "image" ? "image" : "video",
+    duration_ms: Number(item && item.duration_ms) || 0,
+    cover_url: String(item && item.cover_url || ""),
+    video_url: String(item && item.video_url || ""),
+  };
+}
+
+async function collectDouyinJob(job) {
+  if (!(await hasDouyinSessionCookie())) {
+    return { status: "login_required", reason: "douyin_login_session_missing", items: [] };
+  }
+  try {
+    const tab = await prepareDouyinCollectorTab(job.sec_uid);
+    await ensureDouyinContentScript(tab.id);
+    const result = await sendTabMessage(tab.id, { type: "DOUYIN_COLLECT_PROFILE", sec_uid: job.sec_uid });
+    if (!result || result.status !== "ok") {
+      return { status: "error", reason: result && result.reason || "douyin_collection_failed", items: [] };
+    }
+    const items = (Array.isArray(result.items) ? result.items : [])
+      .map(safeDouyinVideo)
+      .filter((item) => item.aweme_id);
+    const diagnostics = result.diagnostics || {};
+    return {
+      status: "ok",
+      items,
+      response_item_count: Math.max(0, Number(diagnostics.response_item_count) || 0),
+      dom_item_count: Math.max(0, Number(diagnostics.dom_item_count) || 0),
+    };
+  } catch (error) {
+    return { status: "error", reason: error && error.message || "douyin_collection_failed", items: [] };
+  }
+}
+
+async function reportDouyinStatus(state, itemCount = 0, responseItemCount, domItemCount) {
+  try {
+    const payload = { state, item_count: Math.max(0, Number(itemCount) || 0) };
+    if (Number.isFinite(responseItemCount)) {
+      payload.response_item_count = Math.max(0, Number(responseItemCount) || 0);
+    }
+    if (Number.isFinite(domItemCount)) {
+      payload.dom_item_count = Math.max(0, Number(domItemCount) || 0);
+    }
+    await fetchJson(`${DOUYIN_BRIDGE_BASE}/douyin/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (_error) {
+    // Status is diagnostic only. Collection retry remains governed by the bridge.
+  }
+}
+
+async function submitDouyinSnapshot(payload) {
+  try {
+    await fetchJson(`${DOUYIN_BRIDGE_BASE}/douyin/snapshot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (_error) {
+    // Non-ok snapshots answer 422 by design; the bridge still records the reason.
+  }
+}
+
+async function pollDouyinJobs() {
+  if (douyinPollInFlight) {
+    return;
+  }
+  douyinPollInFlight = true;
+  try {
+    const payload = await fetchJson(`${DOUYIN_BRIDGE_BASE}/douyin/jobs`);
+    const jobs = Array.isArray(payload.jobs) ? payload.jobs : [];
+    for (const job of jobs) {
+      const result = await collectDouyinJob(job);
+      if (result && result.status === "ok") {
+        await reportDouyinStatus("collected", result.items.length, result.response_item_count, result.dom_item_count);
+        try {
+          await fetchJson(`${DOUYIN_BRIDGE_BASE}/douyin/snapshot`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sec_uid: job.sec_uid, status: "ok", items: result.items }),
+          });
+        } catch (_error) {
+          await reportDouyinStatus("snapshot_failed", result.items.length);
+        }
+      } else if (result && result.status === "login_required") {
+        await reportDouyinStatus("login_required", 0);
+        await submitDouyinSnapshot({
+          sec_uid: job.sec_uid,
+          status: "login_required",
+          reason: result.reason || "douyin_login_session_missing",
+          items: [],
+        });
+      } else {
+        await reportDouyinStatus("collection_failed", 0);
+        await submitDouyinSnapshot({
+          sec_uid: job.sec_uid,
+          status: "error",
+          reason: result && result.reason || "douyin_collection_failed",
+          items: [],
+        });
+      }
+    }
+  } catch (_error) {
+    // The bridge can start after Chrome; the next alarm retries without data loss.
+  } finally {
+    douyinPollInFlight = false;
+  }
+}
+
 async function updateStatus(partial) {
   const current = await getStatus();
   await chrome.storage.local.set({
@@ -1197,6 +1423,14 @@ if (typeof module !== "undefined") {
       prepareWeiboCollectorTab,
       collectWeiboJob,
       pollWeiboJobs,
+      douyinProfileUrl,
+      isDouyinProfileUrlForUser,
+      hasDouyinSessionCookie,
+      prepareDouyinCollectorTab,
+      waitForDouyinPage,
+      safeDouyinVideo,
+      collectDouyinJob,
+      pollDouyinJobs,
     },
   };
 }

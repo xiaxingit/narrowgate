@@ -18,6 +18,7 @@ global.chrome = {
   },
   cookies: {
     getAll: async () => [],
+    get: async () => ({ value: "session" }),
   },
   alarms: {
     onAlarm: { addListener: (fn) => listeners.push(fn) },
@@ -40,6 +41,7 @@ global.chrome = {
       updatedTabs.push({ tabId, options });
       return { id: tabId, status: "complete", url: options.url };
     },
+    reload: async () => {},
     sendMessage: () => {},
   },
   windows: {
@@ -319,4 +321,173 @@ const background = require("../chrome-extension/background.js");
   assert.ok(!collectXhsJobBody.includes("prepareXhsDetailCollectorTab()"), "XHS must reuse its fixed profile tab instead of opening a second detail tab");
   assert.ok(collectXhsJobBody.includes("latestXhsNotes("), "XHS must only collect the latest notes");
   assert.ok(!collectXhsJobBody.includes("xhsDetailCursor"), "XHS must not resume a crawl through historical notes");
+
+  // Douyin collector
+  assert.strictEqual(
+    background._test.douyinProfileUrl("MS4wLjABAAAA-test"),
+    "https://www.douyin.com/user/MS4wLjABAAAA-test",
+  );
+  assert.strictEqual(
+    background._test.isDouyinProfileUrlForUser(
+      "https://www.douyin.com/user/MS4wLjABAAAA-test?from_tab_name=main",
+      "MS4wLjABAAAA-test",
+    ),
+    true,
+  );
+  assert.strictEqual(
+    background._test.isDouyinProfileUrlForUser("https://www.douyin.com/user/other", "MS4wLjABAAAA-test"),
+    false,
+  );
+
+  assert.deepStrictEqual(
+    background._test.safeDouyinVideo({
+      aweme_id: " 7300000000000000001 ",
+      desc: "文案",
+      create_time: 1_700_000_000,
+      media_type: "video",
+      duration_ms: 12000,
+      cover_url: "https://image.example/cover.jpg",
+      video_url: "https://video.example/play.mp4?sign=temporary",
+      author: { sec_uid: "must-not-leave-extension" },
+      extra_field: "drop-me",
+    }),
+    {
+      aweme_id: "7300000000000000001",
+      desc: "文案",
+      create_time: 1_700_000_000,
+      media_type: "video",
+      duration_ms: 12000,
+      cover_url: "https://image.example/cover.jpg",
+      video_url: "https://video.example/play.mp4?sign=temporary",
+    },
+  );
+
+  const douyinTabUrls = new Map();
+  const douyinCreatedTabs = [];
+  const douyinMessages = [];
+  const douyinReloads = [];
+  let douyinSessionCookie = { value: "session-value" };
+  const douyinItem = {
+    aweme_id: "7300000000000000001",
+    desc: "文案",
+    create_time: 1_700_000_000,
+    media_type: "video",
+    duration_ms: 12000,
+    cover_url: "https://image.example/cover.jpg",
+    video_url: "https://video.example/play.mp4?sign=temporary",
+  };
+  storage.douyinCollectorTabId = null;
+  global.chrome.cookies.get = async () => douyinSessionCookie;
+  global.chrome.tabs.create = async (options) => {
+    douyinCreatedTabs.push(options);
+    const tab = { id: 55, status: "complete", url: options.url };
+    douyinTabUrls.set(tab.id, tab.url);
+    return tab;
+  };
+  global.chrome.tabs.get = async (tabId) => ({
+    id: tabId,
+    status: "complete",
+    url: douyinTabUrls.get(tabId) || "https://www.douyin.com/",
+  });
+  global.chrome.tabs.reload = async (tabId) => {
+    douyinReloads.push(tabId);
+  };
+  global.chrome.tabs.sendMessage = (tabId, message, callback) => {
+    douyinMessages.push({ tabId, message });
+    if (message.type === "DOUYIN_COLLECT_PROFILE") {
+      callback({
+        status: "ok",
+        items: [douyinItem],
+        diagnostics: { response_item_count: 1, dom_item_count: 2 },
+      });
+      return;
+    }
+    callback({ status: "ok" });
+  };
+
+  douyinSessionCookie = null;
+  const loginRequired = await background._test.collectDouyinJob({
+    sec_uid: "MS4wLjABAAAA-test",
+    account_name: "测试博主",
+    profile_url: "https://www.douyin.com/user/MS4wLjABAAAA-test",
+  });
+  assert.deepStrictEqual(loginRequired, {
+    status: "login_required",
+    reason: "douyin_login_session_missing",
+    items: [],
+  });
+  assert.strictEqual(douyinCreatedTabs.length, 0);
+
+  douyinSessionCookie = { value: "session-value" };
+  const collectedDouyin = await background._test.collectDouyinJob({
+    sec_uid: "MS4wLjABAAAA-test",
+    account_name: "测试博主",
+    profile_url: "https://www.douyin.com/user/MS4wLjABAAAA-test",
+  });
+  assert.strictEqual(collectedDouyin.status, "ok");
+  assert.deepStrictEqual(collectedDouyin.items, [douyinItem]);
+  assert.strictEqual(collectedDouyin.response_item_count, 1);
+  assert.strictEqual(collectedDouyin.dom_item_count, 2);
+  assert.deepStrictEqual(douyinCreatedTabs.at(-1), {
+    url: "https://www.douyin.com/user/MS4wLjABAAAA-test",
+    windowId: 1,
+    active: false,
+    pinned: true,
+  });
+  assert.strictEqual(storage.douyinCollectorTabId, 55);
+  assert.ok(douyinMessages.some((entry) => entry.message.type === "DOUYIN_PING"));
+  assert.ok(douyinMessages.some((entry) => entry.message.type === "DOUYIN_COLLECT_PROFILE"
+    && entry.message.sec_uid === "MS4wLjABAAAA-test"));
+
+  const douyinFetchCalls = [];
+  const douyinSnapshots = [];
+  const douyinStatuses = [];
+  global.fetch = async (url, options = {}) => {
+    const target = String(url);
+    douyinFetchCalls.push(target);
+    if (target.endsWith("/douyin/jobs")) {
+      return jsonResponse(200, {
+        ok: true,
+        jobs: [{
+          sec_uid: "MS4wLjABAAAA-test",
+          account_name: "测试博主",
+          profile_url: "https://www.douyin.com/user/MS4wLjABAAAA-test",
+        }],
+      });
+    }
+    if (target.endsWith("/douyin/status")) {
+      douyinStatuses.push(JSON.parse(options.body));
+      return jsonResponse(200, { ok: true });
+    }
+    if (target.endsWith("/douyin/snapshot")) {
+      douyinSnapshots.push(JSON.parse(options.body));
+      return jsonResponse(200, { ok: true });
+    }
+    return jsonResponse(404, { reason: "unexpected url" });
+  };
+
+  await background._test.pollDouyinJobs();
+
+  assert.ok(douyinFetchCalls.includes("http://127.0.0.1:18769/douyin/jobs"));
+  assert.deepStrictEqual(douyinSnapshots, [{
+    sec_uid: "MS4wLjABAAAA-test",
+    status: "ok",
+    items: [douyinItem],
+  }]);
+  assert.deepStrictEqual(douyinStatuses.at(-1), {
+    state: "collected",
+    item_count: 1,
+    response_item_count: 1,
+    dom_item_count: 2,
+  });
+
+  douyinReloads.length = 0;
+  await background._test.pollDouyinJobs();
+  assert.deepStrictEqual(douyinReloads, [55]);
+  assert.strictEqual(douyinSnapshots.length, 2);
+
+  assert.ok(
+    !source.includes("x-secsdk-csrf-token"),
+    "Douyin must not forge signed web request headers",
+  );
 })();

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OpenWatch Collector",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Collect OpenWatch sources and refresh local sessions from Chrome.",
   "permissions": [
     "alarms",
@@ -20,7 +20,9 @@
     "https://xhslink.cn/*",
     "http://127.0.0.1:18767/*",
     "https://m.weibo.cn/*",
-    "http://127.0.0.1:18768/*"
+    "http://127.0.0.1:18768/*",
+    "https://www.douyin.com/*",
+    "http://127.0.0.1:18769/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -62,6 +64,25 @@
         "weibo_content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.douyin.com/*"
+      ],
+      "js": [
+        "douyin_hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.douyin.com/*"
+      ],
+      "js": [
+        "douyin_content.js"
+      ],
+      "run_at": "document_start"
     }
   ],
   "action": {

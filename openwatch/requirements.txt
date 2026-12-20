@@ -6,3 +6,6 @@ selenium>=4.20
 # 仅 `openwatch.py xhs probe/baseline` 调试命令需要：
 # playwright>=1.45
 # xhshow>=0.2
+
+# 抖音口播本地转写（可选；需要系统 ffmpeg，不装则只用视频文案总结或推送文字稿）：
+# funasr>=1.1

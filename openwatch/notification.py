@@ -964,6 +964,78 @@ class NotificationSender:
         image_url = str(images[0]).strip() if isinstance(images, list) and images else None
         return self._send_source_specific(account_name, content, image_url=image_url)
 
+    def send_douyin_video(self, video: Dict[str, Any], account_name: str) -> bool:
+        """发送抖音新视频文案与规范原文链接，链接只写入正文。"""
+        aweme_id = str(video.get("aweme_id") or "").strip()
+        if not aweme_id:
+            return False
+        desc = str(video.get("desc") or "").strip()
+        post_time = _format_source_time(video.get("create_time"))
+        content = "\n".join(part for part in (
+            f"发布时间：{post_time}" if post_time else "",
+            desc or "新视频已发布",
+        ) if part)
+        source_url = self._douyin_video_url(aweme_id)
+        return self._send_source_specific(
+            account_name,
+            f"{content}\n\n原文: {source_url}",
+            image_url=str(video.get("cover_url") or "").strip() or None,
+        )
+
+    def send_douyin_summary(self, video: Dict[str, Any], account_name: str, summary: Dict[str, Any]) -> bool:
+        """发送 AI 提炼的视频观点，原文链接只写入正文。"""
+        aweme_id = str(video.get("aweme_id") or "").strip()
+        if not aweme_id or not isinstance(summary, dict):
+            return False
+        lines = []
+        if summary.get("one_line"):
+            lines.append(f"结论：{summary['one_line']}")
+        lines.append(f"方向：{summary.get('stance') or '不明确'}")
+        points = [str(point).strip() for point in summary.get("key_points") or [] if str(point).strip()]
+        if points:
+            lines.append("核心观点：\n" + "\n".join(f"{index}. {point}" for index, point in enumerate(points, 1)))
+        if summary.get("sectors"):
+            lines.append("板块：" + "、".join(str(item) for item in summary["sectors"]))
+        if summary.get("tickers"):
+            lines.append("标的：" + "、".join(str(item) for item in summary["tickers"]))
+        if summary.get("quotes"):
+            lines.append("原话：\n" + "\n".join(f"「{item}」" for item in summary["quotes"]))
+        if summary.get("risks"):
+            lines.append("风险/保留：" + "；".join(str(item) for item in summary["risks"]))
+        body = "\n\n".join(lines).strip()
+        if not body:
+            return False
+        if len(body) > DOUYIN_BARK_BODY_LIMIT:
+            body = f"{body[:DOUYIN_BARK_BODY_LIMIT].rstrip()}\n\n（内容过长，已截断）"
+        desc = str(video.get("desc") or "").strip()
+        caption = f"视频：{desc[:200]}" if desc else ""
+        content = "\n\n".join(part for part in (body, caption, f"原文: {self._douyin_video_url(aweme_id)}") if part)
+        return self._send_source_specific(f"{account_name}｜视频观点", content)
+
+    def send_douyin_transcript(self, video: Dict[str, Any], account_name: str, transcript: str) -> bool:
+        """AI 观点暂不可用时，先发送本地转写的口播文字稿。"""
+        aweme_id = str(video.get("aweme_id") or "").strip()
+        text = str(transcript or "").strip()
+        if not aweme_id or not text:
+            return False
+        if len(text) > DOUYIN_BARK_BODY_LIMIT:
+            text = f"{text[:DOUYIN_BARK_BODY_LIMIT].rstrip()}\n\n（逐字稿过长，已截断）"
+        return self._send_source_specific(
+            f"{account_name}｜视频文字稿",
+            f"{text}\n\n原文: {self._douyin_video_url(aweme_id)}",
+        )
+
+    def send_douyin_login_required(self, account_name: str) -> bool:
+        """Prompt for the local Chrome Douyin login without attaching a default URL."""
+        return self._send_source_specific(
+            f"{account_name}｜登录提醒",
+            "抖音登录状态不可用。请在 OpenWatch 专用 Chrome 中登录抖音，并保持目标主页可以正常打开。",
+        )
+
+    @staticmethod
+    def _douyin_video_url(aweme_id: Any) -> str:
+        return f"https://www.douyin.com/video/{aweme_id}"
+
     def send_taoguba_post(self, post: Dict[str, Any], account_name: str) -> bool:
         """发送淘股吧新主帖，原文链接只作为正文文本。"""
         title = str(post.get("title") or "").strip()
@@ -1051,4 +1123,5 @@ if __name__ == "__main__":
     result = sender.send(test_post, "测试用户", is_test=True)
     print(f"测试结果: {'成功' if result else '失败'}")
 TAOGUBA_BARK_BODY_LIMIT = 1000
+DOUYIN_BARK_BODY_LIMIT = 1200
 

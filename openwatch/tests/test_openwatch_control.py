@@ -77,6 +77,11 @@ class OpenWatchControllerTest(unittest.TestCase):
 
         self.assertEqual(config.channels, "bark")
 
+    def test_douyin_source_maps_to_its_launchd_label(self):
+        from openwatch_control import SOURCE_LABELS
+
+        self.assertEqual(SOURCE_LABELS["douyin"], "com.user.openwatch-douyin")
+
 
 if __name__ == "__main__":
     unittest.main()

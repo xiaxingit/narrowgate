@@ -4,7 +4,7 @@
 # 用法:
 #   ./install_launchd.sh                    # 安装全部来源
 #   ./install_launchd.sh xhs weibo          # 只安装指定来源
-# 来源名: ths mifengs wechat-direct mangeyun-wechat xhs weibo taoguba
+# 来源名: ths mifengs wechat-direct mangeyun-wechat xhs weibo douyin taoguba
 #
 # 安装后再用 `python3 openwatch.py control source enable <来源>` 启动并设为开机自启。
 set -eu
@@ -33,6 +33,7 @@ label_for_source() {
     mangeyun-wechat) echo "com.user.openwatch-mangeyun-wechat" ;;
     xhs) echo "com.user.openwatch-xhs" ;;
     weibo) echo "com.user.openwatch-weibo" ;;
+    douyin) echo "com.user.openwatch-douyin" ;;
     taoguba) echo "com.user.openwatch-taoguba" ;;
     *) echo "未知来源: $1" >&2; exit 1 ;;
   esac
