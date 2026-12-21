@@ -69,7 +69,7 @@ python3 openwatch.py control channels bark,macos
 | --- | --- |
 | `api` | OpenAI 兼容接口，需要 API Key（默认） |
 | `codex` | 调用本机已登录的 Codex CLI（只读沙箱、临时工作目录，不读写你的仓库） |
-| `qoder` | 调用本机 Qoder CLI（禁用工具、非交互模式） |
+| `qoder` | 调用本机已登录的 Qoder CLI（自动探测 `qoderclicn`/`qoder` 等，禁用工具、非交互模式） |
 
 ```bash
 python3 openwatch.py llm list                                    # 查看提供方、当前选中项与本机 CLI 是否可用
@@ -85,7 +85,7 @@ python3 openwatch.py llm config                                  # 只显示非�
 python3 openwatch.py llm test                                    # 用当前提供方发一条连通性测试
 ```
 
-旧版 `douyin_llm_*` 配置会被自动兼容读取；API Key 只保存在本机 SQLite，不写日志、不回显。
+旧版 `douyin_llm_*` 配置会被自动兼容读取；API Key 只保存在本机 SQLite，不写日志、不回显。本机 CLI 需先完成登录（Codex 直接使用其登录态；Qoder CLI 如 `qoderclicn login` 或 `qoder login`），可用 `qoderclicn status` 确认登录状态。
 
 ## 安装 Chrome 扩展 OpenWatch Collector
 

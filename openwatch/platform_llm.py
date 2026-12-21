@@ -42,8 +42,24 @@ PROVIDER_LABELS = {
 }
 CLI_BINARY_CANDIDATES = {
     "codex": ("codex", "~/.local/bin/codex", "/usr/local/bin/codex", "/opt/homebrew/bin/codex"),
-    "qoder": ("qoder", "~/.qoder/entry/qoder", "/usr/local/bin/qoder", "/opt/homebrew/bin/qoder"),
+    "qoder": (
+        "qoderclicn",
+        "qoder",
+        "~/.local/bin/qoderclicn",
+        "~/.local/bin/qoder",
+        "~/.qoder-cn/entry/qoder-cn",
+        "~/.qoder/entry/qoder",
+        "/usr/local/bin/qoder",
+        "/opt/homebrew/bin/qoder",
+    ),
 }
+# Qoder 桌面端/Agent SDK 注入的入口变量会让独立 CLI 误判为 SDK 调用而拒绝启动
+_AGENT_SDK_ENV_KEYS = (
+    "QODER_AGENT_SDK_ENTRYPOINT",
+    "QODER_AGENT_SDK_DAEMON",
+    "QODER_AGENT_SDK_VERSION",
+    "QODER_SDK_AUTH_PAYLOAD_FILE",
+)
 _LEGACY_KEYS = {
     "api_key": "douyin_llm_api_key",
     "base_url": "douyin_llm_base_url",
@@ -217,7 +233,14 @@ class PlatformLLM:
                 return self._run_codex(binary, prompt, model, Path(workdir), timeout)
             return self._run_qoder(binary, prompt, model, Path(workdir), timeout)
 
-    def _run_cli(self, command, workdir: Path, timeout: int, prompt: Optional[str] = None):
+    def _run_cli(
+        self,
+        command,
+        workdir: Path,
+        timeout: int,
+        prompt: Optional[str] = None,
+        env: Optional[Dict[str, str]] = None,
+    ):
         kwargs: Dict[str, Any] = {
             "cwd": str(workdir),
             "capture_output": True,
@@ -227,6 +250,8 @@ class PlatformLLM:
         }
         if prompt is not None:
             kwargs["input"] = prompt
+        if env is not None:
+            kwargs["env"] = env
         try:
             result = self._runner(command, **kwargs)
         except subprocess.TimeoutExpired as error:
@@ -268,7 +293,8 @@ class PlatformLLM:
             command.extend(["--model", model])
         # --tools "" 禁用全部内置工具；-p 结束 --tools 的可变参数并进入非交互输出
         command.extend(["--tools", "", "-p", prompt])
-        result = self._run_cli(command, workdir, timeout)
+        env = {key: value for key, value in os.environ.items() if key not in _AGENT_SDK_ENV_KEYS}
+        result = self._run_cli(command, workdir, timeout, env=env)
         content = str(getattr(result, "stdout", "") or "").strip()
         if not content:
             raise RuntimeError("llm_invalid_response")

@@ -175,7 +175,7 @@ class PlatformLLMCompletionTest(unittest.TestCase):
         llm = PlatformLLM(
             config,
             runner=runner,
-            which=lambda name: "/Users/example/.qoder/entry/qoder" if name == "qoder" else None,
+            which=lambda name: "/Users/example/.qoder/entry/qoder" if name in ("qoder", "qoderclicn") else None,
         )
 
         content = llm.complete("系统提示", "用户内容")
@@ -187,6 +187,38 @@ class PlatformLLMCompletionTest(unittest.TestCase):
         self.assertIn("-p", command)
         self.assertEqual(command[-1], "系统提示\n\n用户内容")
         self.assertNotIn("input", kwargs)
+
+    def test_qoder_provider_prefers_qoderclicn_and_strips_agent_sdk_env(self):
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            return SimpleNamespace(returncode=0, stdout="正常\n", stderr="")
+
+        llm = PlatformLLM(
+            FakeConfig({"llm_provider": "qoder"}),
+            runner=runner,
+            which=lambda name: f"/opt/bin/{name}" if name in ("qoder", "qoderclicn") else None,
+        )
+
+        with patch.dict(os.environ, {
+            "QODER_AGENT_SDK_ENTRYPOINT": "sdk-ts",
+            "QODER_AGENT_SDK_DAEMON": "1",
+            "QODER_AGENT_SDK_VERSION": "1.0.0",
+            "QODER_SDK_AUTH_PAYLOAD_FILE": "/tmp/payload.json",
+            "QODER_CONFIG_DIR": "/Users/example/.qoder-cn",
+        }):
+            content = llm.complete("系统提示", "用户内容")
+            self.assertIn("QODER_AGENT_SDK_ENTRYPOINT", os.environ)
+
+        self.assertEqual(content, "正常")
+        command, kwargs = calls[0]
+        self.assertEqual(command[0], "/opt/bin/qoderclicn")
+        env = kwargs["env"]
+        for key in ("QODER_AGENT_SDK_ENTRYPOINT", "QODER_AGENT_SDK_DAEMON",
+                    "QODER_AGENT_SDK_VERSION", "QODER_SDK_AUTH_PAYLOAD_FILE"):
+            self.assertNotIn(key, env)
+        self.assertEqual(env["QODER_CONFIG_DIR"], "/Users/example/.qoder-cn")
 
     def test_cli_errors_are_sanitized(self):
         with patch.dict("platform_llm.CLI_BINARY_CANDIDATES", {"codex": ()}):
