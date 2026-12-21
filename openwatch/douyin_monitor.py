@@ -126,6 +126,7 @@ class DouyinMonitor:
                 self.db.record_douyin_video_baseline(aweme_id, sec_uid, serialized)
                 continue
             if not self.db.claim_douyin_video(aweme_id, sec_uid, serialized):
+                self.db.refresh_douyin_video_data(aweme_id, sec_uid, serialized)
                 continue
             if self.db.enqueue_douyin_analysis(aweme_id, sec_uid):
                 videos_sent += 1

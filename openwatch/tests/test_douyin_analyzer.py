@@ -307,6 +307,21 @@ class DouyinAnalyzerTest(unittest.TestCase):
         self.assertEqual(len(self.notifier.transcripts), 1)
         self.assertEqual(self.notifier.videos, [])
 
+    def test_failed_row_retry_with_new_transcript_pushes_transcript(self):
+        transcriber = Mock()
+        transcriber.transcribe.return_value = {"transcript": "口播内容", "source": "asr", "error": ""}
+        failing = Mock()
+        failing.summarize.side_effect = RuntimeError("llm_not_configured")
+        self.db.mark_douyin_video_sent("v2", SEC_UID)
+        self.db.finish_douyin_analysis("v2", SEC_UID, state="failed", error="llm_not_configured")
+
+        result = self.make_analyzer(transcriber, failing).process_row(self.db.get_douyin_video("v2", SEC_UID))
+
+        self.assertEqual(result["state"], "transcript_only")
+        self.assertTrue(result["notified"])
+        self.assertEqual(len(self.notifier.transcripts), 1)
+        self.assertEqual(self.notifier.videos, [])
+
     def test_no_transcript_and_no_llm_marks_failed(self):
         transcriber = Mock()
         transcriber.transcribe.return_value = {"transcript": "", "source": "", "error": "funasr_unavailable"}

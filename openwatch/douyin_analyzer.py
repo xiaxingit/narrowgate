@@ -346,13 +346,13 @@ class DouyinAnalyzer:
             video = {}
         account = self.db.get_douyin_account(sec_uid) if sec_uid else None
         account_name = str((account or {}).get("account_name") or sec_uid)
-        delivered = str(row.get("delivery_state") or "") == "sent"
+        already_notified = str(row.get("analysis_state") or "") in ("done", "transcript_only")
         result = self.analyze_video(
             video,
             account_name,
             existing_transcript=str(row.get("transcript") or ""),
             existing_source=str(row.get("transcript_source") or ""),
-            already_notified=delivered,
+            already_notified=already_notified,
         )
         if result.get("notified"):
             self.db.mark_douyin_video_sent(aweme_id, sec_uid)

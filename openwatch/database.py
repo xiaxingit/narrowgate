@@ -1171,6 +1171,15 @@ class DatabaseManager:
             (aweme_id, sec_uid),
         ) == 1
 
+    def refresh_douyin_video_data(self, aweme_id: str, sec_uid: str, video_data: str) -> bool:
+        if not aweme_id or not sec_uid or not video_data:
+            return False
+        return self.execute_update(
+            "UPDATE douyin_videos SET video_data = ? WHERE aweme_id = ? AND sec_uid = ? "
+            "AND analysis_state IN ('pending', 'processing', 'transcript_only', 'failed')",
+            (video_data, aweme_id, sec_uid),
+        ) == 1
+
     def claim_pending_douyin_analysis(self) -> Optional[Dict[str, Any]]:
         rows = self.execute_query(
             "SELECT * FROM douyin_videos WHERE analysis_state = 'pending' ORDER BY id LIMIT 1",

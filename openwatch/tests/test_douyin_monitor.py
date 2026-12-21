@@ -166,6 +166,23 @@ class DouyinMonitorTest(unittest.TestCase):
         self.assertEqual(retried, {"ok": True, "videos_sent": 1})
         self.assertEqual(self.db.get_douyin_video("v2", SEC_UID)["analysis_state"], "pending")
 
+    def test_snapshot_refreshes_video_data_for_unfinished_analysis(self):
+        self.add_account()
+        self.monitor.process_snapshot(SEC_UID, [video()], now=2_100)
+        self.monitor.process_snapshot(
+            SEC_UID, [video(), video("v2", video_url="https://video.example/old.mp4?sign=old")], now=2_200,
+        )
+        self.db.finish_douyin_analysis("v2", SEC_UID, state="failed", error="llm_not_configured")
+
+        result = self.monitor.process_snapshot(
+            SEC_UID, [video(), video("v2", video_url="https://video.example/new.mp4?sign=new")], now=2_300,
+        )
+
+        self.assertEqual(result, {"ok": True, "videos_sent": 0})
+        stored = self.db.get_douyin_video("v2", SEC_UID)
+        self.assertEqual(stored["analysis_state"], "failed")
+        self.assertEqual(json.loads(stored["video_data"])["video_url"], "https://video.example/new.mp4?sign=new")
+
 
 class DouyinNotificationFormatTest(unittest.TestCase):
     def make_sender(self):
