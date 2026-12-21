@@ -164,6 +164,85 @@ class XhsMonitorTest(unittest.TestCase):
         self.assertEqual(len(self.notifier.notes), 1)
         self.assertEqual(len(self.notifier.comments), 1)
 
+    def test_baseline_without_timestamp_is_reopened_once_when_recent_note_arrives(self):
+        now = 1_796_000_000.0
+        self.monitor.process_snapshot("target-user", [note("note-old", "旧笔记", published_at=1_000)], [], now=now)
+        self.monitor.process_snapshot("target-user", [note("note-1", "", "", published_at=0)], [], now=now)
+        row = self.db.execute_query(
+            "SELECT delivery_state FROM xhs_notes WHERE note_id = ? AND user_id = ?",
+            ("note-1", "target-user"),
+        )[0]
+        self.assertEqual(row["delivery_state"], "baseline")
+
+        fresh_note = note("note-1", "12.21 一切汪汪队说了算", published_at=1_795_999_900_000)
+        result = self.monitor.process_snapshot("target-user", [fresh_note], [], now=now)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["notes_sent"], 1)
+        self.assertEqual(self.notifier.notes[0][0]["title"], "12.21 一切汪汪队说了算")
+        row = self.db.execute_query(
+            "SELECT delivery_state, note_data FROM xhs_notes WHERE note_id = ? AND user_id = ?",
+            ("note-1", "target-user"),
+        )[0]
+        self.assertEqual(row["delivery_state"], "sent")
+        self.assertEqual(json.loads(row["note_data"])["published_at"], 1_795_999_900_000)
+
+        again = self.monitor.process_snapshot("target-user", [fresh_note], [], now=now)
+        self.assertEqual(again["notes_sent"], 0)
+        self.assertEqual(len(self.notifier.notes), 1)
+
+    def test_baseline_without_timestamp_stays_silent_when_real_time_is_history(self):
+        now = 1_796_000_000.0
+        self.monitor.process_snapshot("target-user", [note("note-old", "旧笔记", published_at=1_000)], [], now=now)
+        self.monitor.process_snapshot("target-user", [note("note-1", "", "", published_at=0)], [], now=now)
+
+        result = self.monitor.process_snapshot(
+            "target-user", [note("note-1", "两天前的笔记", published_at=1_795_000_000_000)], [], now=now,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["notes_sent"], 0)
+        self.assertEqual(self.notifier.notes, [])
+        row = self.db.execute_query(
+            "SELECT delivery_state FROM xhs_notes WHERE note_id = ? AND user_id = ?",
+            ("note-1", "target-user"),
+        )[0]
+        self.assertEqual(row["delivery_state"], "baseline")
+
+    def test_first_snapshot_baseline_with_timestamp_is_not_reopened(self):
+        now = 1_796_000_000.0
+        fresh_note = note("note-1", "刚发的", published_at=1_795_999_900_000)
+
+        first = self.monitor.process_snapshot("target-user", [fresh_note], [], now=now)
+        again = self.monitor.process_snapshot("target-user", [fresh_note], [], now=now + 60)
+
+        self.assertTrue(first.get("baselined"))
+        self.assertEqual(again["notes_sent"], 0)
+        self.assertEqual(self.notifier.notes, [])
+
+    def test_baseline_comment_without_timestamp_is_reopened_when_recent_comment_arrives(self):
+        now = 1_796_000_000.0
+        fresh_note = note("note-1", "最新", published_at=1_795_999_900_000)
+        self.monitor.process_snapshot("target-user", [fresh_note], [], now=now)
+        self.monitor.process_snapshot(
+            "target-user", [fresh_note],
+            [author_comment("comment-1", "note-1", "上午的评论", created_at=0)], now=now,
+        )
+        row = self.db.execute_query(
+            "SELECT delivery_state FROM xhs_comments WHERE comment_id = ? AND user_id = ?",
+            ("comment-1", "target-user"),
+        )[0]
+        self.assertEqual(row["delivery_state"], "baseline")
+
+        result = self.monitor.process_snapshot(
+            "target-user", [fresh_note],
+            [author_comment("comment-1", "note-1", "上午的评论", created_at=1_795_999_930_000)], now=now,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["comments_sent"], 1)
+        self.assertEqual([item[0]["comment_id"] for item in self.notifier.comments], ["comment-1"])
+
     def test_empty_snapshot_does_not_complete_baseline(self):
         result = self.monitor.process_snapshot("target-user", [], [])
 

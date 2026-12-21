@@ -929,7 +929,11 @@ class DatabaseManager:
         return self._record_xhs_item("xhs_notes", "note_id", note_id, user_id, note_data, "baseline")
 
     def claim_xhs_note(self, note_id: str, user_id: str, note_data: str) -> bool:
-        return self._record_xhs_item("xhs_notes", "note_id", note_id, user_id, note_data, "pending")
+        if self._record_xhs_item("xhs_notes", "note_id", note_id, user_id, note_data, "pending"):
+            return True
+        return self._claim_xhs_missing_timestamp_baseline(
+            "xhs_notes", "note_id", "note_data", "published_at", note_id, user_id, note_data,
+        )
 
     def mark_xhs_note_sent(self, note_id: str, user_id: str) -> bool:
         return self._mark_xhs_item_sent("xhs_notes", "note_id", note_id, user_id)
@@ -970,7 +974,11 @@ class DatabaseManager:
         return self._record_xhs_comment(comment_id, user_id, note_id, comment_data, "baseline")
 
     def claim_xhs_comment(self, comment_id: str, user_id: str, note_id: str, comment_data: str) -> bool:
-        return self._record_xhs_comment(comment_id, user_id, note_id, comment_data, "pending")
+        if self._record_xhs_comment(comment_id, user_id, note_id, comment_data, "pending"):
+            return True
+        return self._claim_xhs_missing_timestamp_baseline(
+            "xhs_comments", "comment_id", "comment_data", "created_at", comment_id, user_id, comment_data,
+        )
 
     def mark_xhs_comment_sent(self, comment_id: str, user_id: str) -> bool:
         return self._mark_xhs_item_sent("xhs_comments", "comment_id", comment_id, user_id)
@@ -1020,6 +1028,37 @@ class DatabaseManager:
             f"SELECT 1 FROM {table} WHERE {id_column} = ? AND user_id = ? LIMIT 1",
             (item_id, user_id),
         ))
+
+    @staticmethod
+    def _xhs_payload_timestamp(payload: Any, key: str) -> float:
+        try:
+            value = json.loads(payload or "{}")
+        except (TypeError, ValueError):
+            return 0.0
+        if not isinstance(value, dict):
+            return 0.0
+        try:
+            return float(value.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _claim_xhs_missing_timestamp_baseline(
+        self, table: str, id_column: str, data_column: str, timestamp_key: str, item_id: str, user_id: str, payload: str,
+    ) -> bool:
+        """无时间戳被静默记为 baseline 的条目，在拿到真实时间后允许重新评估一次。"""
+        if not item_id or not user_id or self._xhs_payload_timestamp(payload, timestamp_key) <= 0:
+            return False
+        rows = self.execute_query(
+            f"SELECT {data_column} FROM {table} WHERE {id_column} = ? AND user_id = ? AND delivery_state = 'baseline'",
+            (item_id, user_id),
+        )
+        if not rows or self._xhs_payload_timestamp(rows[0].get(data_column), timestamp_key) > 0:
+            return False
+        return self.execute_update(
+            f"UPDATE {table} SET {data_column} = ?, delivery_state = 'pending', claimed_at = CURRENT_TIMESTAMP, sent_at = NULL "
+            f"WHERE {id_column} = ? AND user_id = ? AND delivery_state = 'baseline'",
+            (payload, item_id, user_id),
+        ) == 1
 
     # ==================== 微博监控方法 ====================
 

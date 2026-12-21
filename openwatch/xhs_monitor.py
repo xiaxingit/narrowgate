@@ -138,11 +138,12 @@ class XhsMonitor:
         for item in self._sort(clean_notes, "published_at"):
             note_id = str(item["note_id"])
             serialized = json.dumps(item, ensure_ascii=False)
-            self.db.enrich_xhs_note_data(note_id, user_id, serialized)
             if not self._is_recent(item, "published_at", now):
+                self.db.enrich_xhs_note_data(note_id, user_id, serialized)
                 self.db.record_xhs_note_baseline(note_id, user_id, serialized)
                 continue
             if not self.db.claim_xhs_note(note_id, user_id, serialized):
+                self.db.enrich_xhs_note_data(note_id, user_id, serialized)
                 continue
             if not self.notifier.send_xhs_note(item, account["account_name"]):
                 self.db.release_xhs_note_claim(note_id, user_id)

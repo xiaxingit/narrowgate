@@ -7,24 +7,38 @@
   }
 
   function noteIdOf(value) {
-    return asText(value && (value.note_id || value.id));
+    return asText(value && (value.note_id || value.noteId || value.id));
+  }
+
+  function timestampFromId(value) {
+    const match = String(value || "").match(/^([0-9a-f]{8})[0-9a-f]{16}$/i);
+    if (!match) {
+      return 0;
+    }
+    const seconds = parseInt(match[1], 16);
+    return seconds >= 1_400_000_000 && seconds <= 2_500_000_000 ? seconds * 1000 : 0;
+  }
+
+  function hasNoteToken(url) {
+    return /[?&]xsec_token=/.test(String(url || ""));
   }
 
   function normalizeNote(value, navigateUrl) {
     const cover = value && value.cover || {};
     const noteId = noteIdOf(value);
     const suppliedUrl = asText(navigateUrl);
-    const accessToken = asText(value && value.xsec_token);
-    const accessSource = asText(value && value.xsec_source);
+    const accessToken = asText(value && (value.xsec_token || value.xsecToken));
+    const accessSource = asText(value && (value.xsec_source || value.xsecSource));
     const detailUrl = accessToken
       ? `https://www.xiaohongshu.com/explore/${encodeURIComponent(noteId)}?xsec_token=${encodeURIComponent(accessToken)}${accessSource ? `&xsec_source=${encodeURIComponent(accessSource)}` : ""}`
       : suppliedUrl;
+    const publishedAt = Number(value && (value.time || value.publish_time || value.publishTime || value.create_time || value.createTime)) || 0;
     return {
       note_id: noteId,
-      title: asText(value && (value.display_title || value.title)),
+      title: asText(value && (value.display_title || value.displayTitle || value.title)),
       desc: asText(value && value.desc),
-      cover_url: asText(cover.url_default || cover.url || value && value.cover_url),
-      published_at: Number(value && (value.time || value.publish_time || value.create_time)) || 0,
+      cover_url: asText(cover.url_default || cover.urlDefault || cover.url || value && value.cover_url),
+      published_at: publishedAt || timestampFromId(noteId),
       navigate_url: detailUrl,
     };
   }
@@ -43,7 +57,7 @@
         note_id: asText(note && note.note_id),
         user_id: asText(userId),
         content: asText(item.content),
-        created_at: Number(item.create_time) || 0,
+        created_at: Number(item.create_time || item.createTime) || timestampFromId(asText(item.id)),
         note_title: asText(note && note.title),
         is_top_level: true,
       }))
@@ -56,19 +70,76 @@
     return candidates.find((value) => Array.isArray(value)) || [];
   }
 
+  function parseNoteHref(href) {
+    const value = asText(href);
+    if (!value) {
+      return null;
+    }
+    const exploreMatch = value.match(/\/explore\/([^/?#]+)/);
+    if (exploreMatch) {
+      return { noteId: exploreMatch[1], url: value };
+    }
+    const profileMatch = value.match(/\/user\/profile\/[^/?#]+\/([^/?#]+)/);
+    if (!profileMatch) {
+      return null;
+    }
+    const noteId = profileMatch[1];
+    const canonical = `https://www.xiaohongshu.com/explore/${encodeURIComponent(noteId)}`;
+    try {
+      const parsed = new URL(value, "https://www.xiaohongshu.com");
+      const token = asText(parsed.searchParams.get("xsec_token"));
+      const source = asText(parsed.searchParams.get("xsec_source"));
+      if (!token) {
+        return { noteId, url: canonical };
+      }
+      return {
+        noteId,
+        url: `${canonical}?xsec_token=${encodeURIComponent(token)}${source ? `&xsec_source=${encodeURIComponent(source)}` : ""}`,
+      };
+    } catch (_error) {
+      return { noteId, url: canonical };
+    }
+  }
+
   function currentNoteLinks() {
     if (typeof document === "undefined") {
       return new Map();
     }
     const links = new Map();
-    for (const anchor of document.querySelectorAll('a[href*="/explore/"]')) {
-      const href = anchor.href || "";
-      const match = href.match(/\/explore\/([^/?#]+)/);
-      if (match && !links.has(match[1])) {
-        links.set(match[1], href);
+    for (const anchor of document.querySelectorAll('a[href*="/explore/"], a[href*="/user/profile/"]')) {
+      const parsed = parseNoteHref(anchor.href || "");
+      if (!parsed) {
+        continue;
+      }
+      const existing = links.get(parsed.noteId) || "";
+      if (!existing || (!hasNoteToken(existing) && hasNoteToken(parsed.url))) {
+        links.set(parsed.noteId, parsed.url);
       }
     }
     return links;
+  }
+
+  function mergeNotes(items) {
+    const merged = new Map();
+    for (const item of items || []) {
+      if (!item || !item.note_id) {
+        continue;
+      }
+      const existing = merged.get(item.note_id);
+      if (!existing) {
+        merged.set(item.note_id, { ...item });
+        continue;
+      }
+      for (const key of ["title", "desc", "cover_url", "published_at"]) {
+        if (!existing[key] && item[key]) {
+          existing[key] = item[key];
+        }
+      }
+      if (item.navigate_url && (!existing.navigate_url || (!hasNoteToken(existing.navigate_url) && hasNoteToken(item.navigate_url)))) {
+        existing.navigate_url = item.navigate_url;
+      }
+    }
+    return [...merged.values()];
   }
 
   function uniqueById(items, key) {
@@ -98,9 +169,9 @@
     const images = Array.isArray(card.image_list) ? card.image_list : (Array.isArray(card.imageList) ? card.imageList : []);
     const firstImage = images[0] || {};
     return {
-      title: asText(card.display_title || card.title),
+      title: asText(card.display_title || card.displayTitle || card.title),
       desc: asText(card.desc),
-      cover_url: asText(firstImage.url_default || firstImage.url),
+      cover_url: asText(firstImage.url_default || firstImage.urlDefault || firstImage.url),
     };
   }
 
@@ -153,18 +224,56 @@
     return "";
   }
 
-  function extractNoteDetailFromInitialState(html, noteId) {
+  function parseInitialState(html) {
     const stateText = initialStateObjectText(html);
     if (!stateText) {
       return null;
     }
     try {
-      const state = JSON.parse(stateText.replace(/:undefined\b/g, ":null"));
-      const note = state && state.note && state.note.noteDetailMap && state.note.noteDetailMap[noteId] && state.note.noteDetailMap[noteId].note;
-      return normalizeNoteDetailCard(note);
+      return JSON.parse(
+        stateText
+          .replace(/new Set\(\[[^\]]*\]\)/g, "[]")
+          .replace(/new Map\(\)/g, "{}")
+          .replace(/new Date\([^)]*\)/g, "null")
+          .replace(/:undefined\b/g, ":null")
+          .replace(/([\[,])undefined\b/g, "$1null"),
+      );
     } catch (_error) {
       return null;
     }
+  }
+
+  function extractProfileNotesFromInitialState(html) {
+    const state = parseInitialState(html);
+    const groups = state && state.user && state.user.notes;
+    if (!Array.isArray(groups)) {
+      return [];
+    }
+    return groups
+      .flatMap((group) => (Array.isArray(group) ? group : [group]))
+      .map((item) => {
+        const card = item && item.noteCard || {};
+        const noteId = asText(card.noteId || card.note_id || item && item.id);
+        if (!noteId) {
+          return null;
+        }
+        return normalizeNote({
+          note_id: noteId,
+          title: card.displayTitle || card.display_title || card.title,
+          desc: card.desc,
+          cover: card.cover || {},
+          time: card.time,
+          xsec_token: item && item.xsecToken || card.xsecToken || card.xsec_token,
+          xsec_source: item && item.xsecSource || card.xsecSource || "pc_user",
+        }, "");
+      })
+      .filter((note) => note && note.note_id);
+  }
+
+  function extractNoteDetailFromInitialState(html, noteId) {
+    const state = parseInitialState(html);
+    const note = state && state.note && state.note.noteDetailMap && state.note.noteDetailMap[noteId] && state.note.noteDetailMap[noteId].note;
+    return normalizeNoteDetailCard(note);
   }
 
   function summarizeDetailPayloads(payloads, noteId) {
@@ -183,13 +292,14 @@
   async function collectProfile() {
     await delay(1_500);
     const links = currentNoteLinks();
+    const fromInitialState = extractProfileNotesFromInitialState(document.documentElement && document.documentElement.innerHTML);
     const fromResponses = captured.notes.flatMap(candidateNotes)
       .map((item) => normalizeNote(item, links.get(noteIdOf(item)) || ""))
       .filter((item) => item.note_id);
     const fromDom = [...links.entries()].map(([noteId, href]) => normalizeNote({ note_id: noteId }, href));
     return {
       status: "ok",
-      notes: uniqueById([...fromResponses, ...fromDom], "note_id"),
+      notes: mergeNotes([...fromInitialState, ...fromResponses, ...fromDom]),
       response_note_count: fromResponses.length,
       dom_note_count: fromDom.length,
     };
@@ -264,6 +374,6 @@
   installRuntime();
 
   if (typeof module !== "undefined") {
-    module.exports = { _test: { normalizeNote, normalizeAuthorTopLevelComments, isNoteUnavailable, normalizeNoteDetail, summarizeDetailPayloads, extractNoteDetailFromInitialState } };
+    module.exports = { _test: { normalizeNote, normalizeAuthorTopLevelComments, isNoteUnavailable, normalizeNoteDetail, summarizeDetailPayloads, extractNoteDetailFromInitialState, extractProfileNotesFromInitialState, parseNoteHref, mergeNotes, timestampFromId } };
   }
 })();
