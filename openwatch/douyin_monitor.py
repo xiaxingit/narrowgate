@@ -2,8 +2,8 @@
 """抖音公开账号视频监控。
 
 抖音页面与接口只由已登录 Chrome 扩展访问；本模块接收扩展送到 127.0.0.1 的
-去敏快照，完成基线、去重与即时推送，并由桥接进程内的后台线程异步执行
-视频文字提炼与 AI 观点总结，结果回填 SQLite 后补发通知。
+去敏快照，完成基线、去重与入队，并由桥接进程内的后台线程异步执行视频文字
+提炼与 AI 观点总结，以文本摘要作为正式通知推送，结果回填 SQLite。
 """
 
 import argparse
@@ -127,14 +127,10 @@ class DouyinMonitor:
                 continue
             if not self.db.claim_douyin_video(aweme_id, sec_uid, serialized):
                 continue
-            if not self.notifier.send_douyin_video(item, account["account_name"]):
-                self.db.release_douyin_video_claim(aweme_id, sec_uid)
-                success = False
-                continue
-            if self.db.mark_douyin_video_sent(aweme_id, sec_uid):
-                self.db.enqueue_douyin_analysis(aweme_id, sec_uid)
+            if self.db.enqueue_douyin_analysis(aweme_id, sec_uid):
                 videos_sent += 1
             else:
+                self.db.release_douyin_video_claim(aweme_id, sec_uid)
                 success = False
         return {"ok": success, "videos_sent": videos_sent}
 

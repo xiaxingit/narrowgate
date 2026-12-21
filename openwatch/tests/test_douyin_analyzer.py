@@ -233,6 +233,7 @@ class DouyinAnalyzerTest(unittest.TestCase):
         self.monitor.process_snapshot(SEC_UID, [video("v1")], now=2_100)
         self.monitor.process_snapshot(SEC_UID, [video("v1"), video("v2", "新视频")], now=2_200)
         self.row = self.db.get_douyin_video("v2", SEC_UID)
+        self.assertEqual(self.row["delivery_state"], "pending")
         self.assertEqual(self.row["analysis_state"], "pending")
 
     def tearDown(self):
@@ -255,7 +256,9 @@ class DouyinAnalyzerTest(unittest.TestCase):
         self.assertEqual(len(self.notifier.summaries), 1)
         self.assertEqual(self.notifier.summaries[0][1], "测试博主")
         self.assertEqual(self.notifier.transcripts, [])
+        self.assertEqual(self.notifier.videos, [])
         stored = self.db.get_douyin_video("v2", SEC_UID)
+        self.assertEqual(stored["delivery_state"], "sent")
         self.assertEqual(stored["analysis_state"], "done")
         self.assertEqual(stored["transcript"], "口播内容")
         self.assertEqual(stored["transcript_source"], "asr")
@@ -274,8 +277,10 @@ class DouyinAnalyzerTest(unittest.TestCase):
         self.assertEqual(first["error"], "llm_not_configured")
         self.assertEqual(len(self.notifier.transcripts), 1)
         self.assertEqual(self.notifier.summaries, [])
+        self.assertEqual(self.notifier.videos, [])
 
         stored = self.db.get_douyin_video("v2", SEC_UID)
+        self.assertEqual(stored["delivery_state"], "sent")
         working = Mock()
         working.summarize.return_value = dict(SUMMARY)
         second = self.make_analyzer(transcriber, working).process_row(stored)
@@ -286,6 +291,22 @@ class DouyinAnalyzerTest(unittest.TestCase):
         self.assertEqual(len(self.notifier.summaries), 1)
         self.assertEqual(working.summarize.call_args[0][1], "口播内容")
 
+    def test_reused_transcript_rerun_without_llm_does_not_repush(self):
+        transcriber = Mock()
+        transcriber.transcribe.return_value = {"transcript": "口播内容", "source": "asr", "error": ""}
+        failing = Mock()
+        failing.summarize.side_effect = RuntimeError("llm_not_configured")
+        self.make_analyzer(transcriber, failing).process_row(self.row)
+        stored = self.db.get_douyin_video("v2", SEC_UID)
+
+        second = self.make_analyzer(transcriber, failing).process_row(stored)
+
+        self.assertEqual(second["state"], "failed")
+        self.assertFalse(second["notified"])
+        transcriber.transcribe.assert_called_once()
+        self.assertEqual(len(self.notifier.transcripts), 1)
+        self.assertEqual(self.notifier.videos, [])
+
     def test_no_transcript_and_no_llm_marks_failed(self):
         transcriber = Mock()
         transcriber.transcribe.return_value = {"transcript": "", "source": "", "error": "funasr_unavailable"}
@@ -295,8 +316,12 @@ class DouyinAnalyzerTest(unittest.TestCase):
         result = self.make_analyzer(transcriber, summarizer).process_row(self.row)
 
         self.assertEqual(result["state"], "failed")
+        self.assertTrue(result["notified"])
         self.assertEqual(self.notifier.transcripts, [])
+        self.assertEqual(len(self.notifier.videos), 1)
+        self.assertEqual(self.notifier.videos[0][0]["aweme_id"], "v2")
         stored = self.db.get_douyin_video("v2", SEC_UID)
+        self.assertEqual(stored["delivery_state"], "sent")
         self.assertEqual(stored["analysis_state"], "failed")
         self.assertEqual(stored["analysis_error"], "llm_not_configured")
 
@@ -311,7 +336,17 @@ class DouyinAnalyzerTest(unittest.TestCase):
 
         self.assertEqual(result["state"], "done")
         self.assertEqual(result["error"], "notify_failed")
-        self.assertEqual(self.db.get_douyin_video("v2", SEC_UID)["analysis_error"], "notify_failed")
+        self.assertFalse(result["notified"])
+        stored = self.db.get_douyin_video("v2", SEC_UID)
+        self.assertEqual(stored["analysis_error"], "notify_failed")
+        self.assertEqual(stored["delivery_state"], "pending")
+
+        self.notifier.succeeds = True
+        retried = self.make_analyzer(transcriber, summarizer).process_row(stored)
+        self.assertEqual(retried["state"], "done")
+        self.assertTrue(retried["notified"])
+        self.assertEqual(len(self.notifier.summaries), 2)
+        self.assertEqual(self.db.get_douyin_video("v2", SEC_UID)["delivery_state"], "sent")
 
 
 class DouyinAnalysisWorkerTest(unittest.TestCase):

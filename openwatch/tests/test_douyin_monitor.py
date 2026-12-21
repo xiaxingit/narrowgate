@@ -111,30 +111,31 @@ class DouyinMonitorTest(unittest.TestCase):
         self.assertEqual(result, {"ok": False, "reason": "empty_items", "videos_sent": 0})
         self.assertFalse(self.db.get_douyin_account(SEC_UID)["baseline_ready"])
 
-    def test_new_video_is_delivered_once_and_enqueued_for_analysis(self):
+    def test_new_video_is_enqueued_once_for_analysis_without_title_push(self):
         self.add_account()
         self.monitor.process_snapshot(SEC_UID, [video()], now=2_100)
 
         result = self.monitor.process_snapshot(SEC_UID, [video(), video("v2", "新视频")], now=2_200)
 
         self.assertEqual(result, {"ok": True, "videos_sent": 1})
-        self.assertEqual(self.notifier.videos[0][0]["aweme_id"], "v2")
-        self.assertEqual(self.notifier.videos[0][1], "测试博主")
+        self.assertEqual(self.notifier.videos, [])
         row = self.db.get_douyin_video("v2", SEC_UID)
-        self.assertEqual(row["delivery_state"], "sent")
+        self.assertEqual(row["delivery_state"], "pending")
         self.assertEqual(row["analysis_state"], "pending")
 
         self.monitor.process_snapshot(SEC_UID, [video(), video("v2", "新视频")], now=2_300)
-        self.assertEqual(len(self.notifier.videos), 1)
+        self.assertEqual(self.notifier.videos, [])
+        self.assertEqual(self.db.get_douyin_video("v2", SEC_UID)["analysis_state"], "pending")
 
-    def test_duplicate_ids_in_one_snapshot_are_delivered_once(self):
+    def test_duplicate_ids_in_one_snapshot_are_enqueued_once(self):
         self.add_account()
         self.monitor.process_snapshot(SEC_UID, [video()], now=2_100)
 
         result = self.monitor.process_snapshot(SEC_UID, [video("v2", "新视频"), video("v2", "新视频")], now=2_200)
 
         self.assertEqual(result, {"ok": True, "videos_sent": 1})
-        self.assertEqual(len(self.notifier.videos), 1)
+        self.assertEqual(self.db.get_douyin_video("v2", SEC_UID)["analysis_state"], "pending")
+        self.assertEqual(self.notifier.videos, [])
 
     def test_unseen_video_outside_freshness_window_stays_silent(self):
         self.add_account()
@@ -147,23 +148,23 @@ class DouyinMonitorTest(unittest.TestCase):
         )
 
         self.assertEqual(result, {"ok": True, "videos_sent": 1})
-        self.assertEqual([item[0]["aweme_id"] for item in self.notifier.videos], ["v3"])
+        self.assertEqual(self.notifier.videos, [])
         self.assertTrue(self.db.was_douyin_video_recorded("v2", SEC_UID))
         self.assertIsNone(self.db.get_douyin_video("v2", SEC_UID)["analysis_state"])
+        self.assertEqual(self.db.get_douyin_video("v3", SEC_UID)["analysis_state"], "pending")
 
-    def test_failed_delivery_is_not_recorded_and_retries(self):
+    def test_enqueue_failure_releases_claim_for_retry(self):
         self.add_account()
         self.monitor.process_snapshot(SEC_UID, [video()], now=2_100)
-        self.notifier.succeeds = False
 
-        failed = self.monitor.process_snapshot(SEC_UID, [video("v2")], now=2_200)
+        with patch.object(self.db, "enqueue_douyin_analysis", return_value=False):
+            failed = self.monitor.process_snapshot(SEC_UID, [video("v2")], now=2_200)
         self.assertEqual(failed, {"ok": False, "videos_sent": 0})
         self.assertFalse(self.db.was_douyin_video_recorded("v2", SEC_UID))
 
-        self.notifier.succeeds = True
         retried = self.monitor.process_snapshot(SEC_UID, [video("v2")], now=2_300)
         self.assertEqual(retried, {"ok": True, "videos_sent": 1})
-        self.assertEqual(len(self.notifier.videos), 2)
+        self.assertEqual(self.db.get_douyin_video("v2", SEC_UID)["analysis_state"], "pending")
 
 
 class DouyinNotificationFormatTest(unittest.TestCase):
@@ -210,6 +211,7 @@ class DouyinNotificationFormatTest(unittest.TestCase):
         self.assertTrue(sender.send_douyin_summary(video(), "测试博主", summary))
         args, kwargs = bark.calls[0]
         self.assertEqual(args[0], "测试博主｜视频观点")
+        self.assertRegex(args[1], r"发布时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
         self.assertIn("结论：看好银行板块", args[1])
         self.assertIn("方向：看多", args[1])
         self.assertIn("1. 息差企稳", args[1])
@@ -230,6 +232,7 @@ class DouyinNotificationFormatTest(unittest.TestCase):
         self.assertTrue(sender.send_douyin_transcript(video(), "测试博主", "口播逐字稿"))
         args, kwargs = bark.calls[0]
         self.assertEqual(args[0], "测试博主｜视频文字稿")
+        self.assertRegex(args[1], r"发布时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
         self.assertIn("口播逐字稿", args[1])
         self.assertTrue(args[1].endswith("原文: https://www.douyin.com/video/v1"))
         self.assertNotIn("url", kwargs)

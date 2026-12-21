@@ -104,6 +104,32 @@ class WeiboNotificationFormatTest(unittest.TestCase):
         self.assertEqual(kwargs["image_url"], "https://image.example/w3.jpg")
         self.assertNotIn("url", kwargs)
 
+    def test_bark_formats_raw_weibo_api_timestamp(self):
+        from datetime import datetime
+
+        class Bark:
+            name = "bark"
+
+            def __init__(self):
+                self.calls = []
+
+            def send(self, *args, **kwargs):
+                self.calls.append((args, kwargs))
+                return True
+
+        sender = NotificationSender.__new__(NotificationSender)
+        bark = Bark()
+        sender.channels = [bark]
+        payload = post("w4", "微博完整正文", created_at="Mon Dec 21 06:56:24 +0800 2026")
+        expected = datetime.strptime(
+            "Mon Dec 21 06:56:24 +0800 2026", "%a %b %d %H:%M:%S %z %Y",
+        ).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+        self.assertTrue(sender.send_weibo_post(payload, "测试微博"))
+        args, kwargs = bark.calls[0]
+        self.assertIn(f"发布时间：{expected}", args[1])
+        self.assertNotIn("+0800", args[1])
+
 
 class WeiboSubscribeCliTest(unittest.TestCase):
     def test_subscribe_with_name_adds_account_without_opening_a_browser(self):

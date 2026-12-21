@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from pathlib import Path
 from requests.exceptions import SSLError
 
-from notification import BarkChannel, MacOSChannel, NotificationSender
+from notification import BarkChannel, MacOSChannel, NotificationSender, _format_source_time
 
 
 class FakeConfig:
@@ -372,6 +372,27 @@ class NotificationChannelTest(unittest.TestCase):
         self.assertIn("[存在图片]", content)
         self.assertNotIn("查看原文", content)
         self.assertNotIn("<img", content)
+
+
+class SourceTimeFormatTest(unittest.TestCase):
+    def test_timestamps_and_text_times_become_standard_datetime(self):
+        from datetime import datetime
+
+        expected = datetime.fromtimestamp(1_700_000_000).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertEqual(_format_source_time(1_700_000_000), expected)
+        self.assertEqual(_format_source_time("1700000000000"), expected)
+        self.assertEqual(_format_source_time("2026-11-23 15:44"), "2026-11-23 15:44:00")
+        self.assertEqual(_format_source_time("2026-11-23 15:44:05"), "2026-11-23 15:44:05")
+        self.assertEqual(_format_source_time("2026/11/23 15:44"), "2026-11-23 15:44:00")
+
+        aware = datetime.fromisoformat("2026-11-23T15:44:05+08:00").astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        self.assertEqual(_format_source_time("2026-11-23T15:44:05+08:00"), aware)
+        weibo = datetime.strptime("Mon Dec 21 06:56:24 +0800 2026", "%a %b %d %H:%M:%S %z %Y").astimezone()
+        self.assertEqual(_format_source_time("Mon Dec 21 06:56:24 +0800 2026"), weibo.strftime("%Y-%m-%d %H:%M:%S"))
+
+    def test_unparseable_values_return_empty_string(self):
+        for value in (None, "", "刚刚", "not a date", True, float("nan")):
+            self.assertEqual(_format_source_time(value), "")
 
 
 if __name__ == "__main__":

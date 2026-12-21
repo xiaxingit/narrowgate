@@ -13,7 +13,7 @@ import hashlib
 import html
 from urllib.parse import quote, urlencode, urlparse
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List
 from config_manager import ConfigManager
 from database import DatabaseManager
@@ -33,17 +33,66 @@ def _is_public_http_url(value: Optional[str]) -> bool:
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
-def _format_source_time(value: Any) -> str:
-    """将来源给出的 Unix 秒/毫秒时间戳格式化为通知可读时间。"""
+_MONTH_NAMES = {
+    name: index for index, name in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1,
+    )
+}
+_RFC_STYLE_TIME_PATTERN = re.compile(
+    r"^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+([+-])(\d{2})(\d{2})\s+(\d{4})$"
+)
+
+
+def _parse_source_datetime(raw: str) -> Optional[datetime]:
+    match = _RFC_STYLE_TIME_PATTERN.match(raw)
+    if match:
+        month_name, day, hour, minute, second, sign, tz_hour, tz_minute, year = match.groups()
+        month = _MONTH_NAMES.get(month_name.lower())
+        if not month:
+            return None
+        delta = timedelta(hours=int(tz_hour), minutes=int(tz_minute))
+        tzinfo = timezone(delta if sign == "+" else -delta)
+        try:
+            return datetime(int(year), month, int(day), int(hour), int(minute), int(second), tzinfo=tzinfo)
+        except ValueError:
+            return None
+    normalized = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
     try:
-        timestamp = float(value)
-        if timestamp > 10_000_000_000:
-            timestamp /= 1000
-        if timestamp <= 0:
-            return ""
-        return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
-    except (TypeError, ValueError, OSError, OverflowError):
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        pass
+    for pattern in ("%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"):
+        try:
+            return datetime.strptime(raw, pattern)
+        except ValueError:
+            continue
+    return None
+
+
+def _format_source_time(value: Any) -> str:
+    """将来源给出的时间戳或时间文本统一格式化为 YYYY-MM-DD HH:MM:SS。"""
+    if value is None or isinstance(value, bool):
         return ""
+    raw = str(value).strip()
+    if not raw:
+        return ""
+    try:
+        timestamp = float(raw)
+    except (TypeError, ValueError):
+        timestamp = 0.0
+    if timestamp > 0:
+        try:
+            if timestamp > 10_000_000_000:
+                timestamp /= 1000
+            return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+        except (OSError, OverflowError, ValueError):
+            return ""
+    parsed = _parse_source_datetime(raw)
+    if parsed is None:
+        return ""
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone()
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
 
 
 class PushPlusChannel:
@@ -952,7 +1001,7 @@ class NotificationSender:
         text = str(post.get("text") or "").strip()
         if not post_id or not text:
             return False
-        published_at = str(post.get("created_at") or "").strip()
+        published_at = _format_source_time(post.get("created_at"))
         source_url = str(post.get("url") or "").strip()
         content = "\n".join(part for part in (
             f"发布时间：{published_at}" if published_at else "",
@@ -1007,9 +1056,11 @@ class NotificationSender:
             return False
         if len(body) > DOUYIN_BARK_BODY_LIMIT:
             body = f"{body[:DOUYIN_BARK_BODY_LIMIT].rstrip()}\n\n（内容过长，已截断）"
+        post_time = _format_source_time(video.get("create_time"))
+        header = f"发布时间：{post_time}" if post_time else ""
         desc = str(video.get("desc") or "").strip()
         caption = f"视频：{desc[:200]}" if desc else ""
-        content = "\n\n".join(part for part in (body, caption, f"原文: {self._douyin_video_url(aweme_id)}") if part)
+        content = "\n\n".join(part for part in (header, body, caption, f"原文: {self._douyin_video_url(aweme_id)}") if part)
         return self._send_source_specific(f"{account_name}｜视频观点", content)
 
     def send_douyin_transcript(self, video: Dict[str, Any], account_name: str, transcript: str) -> bool:
@@ -1020,9 +1071,12 @@ class NotificationSender:
             return False
         if len(text) > DOUYIN_BARK_BODY_LIMIT:
             text = f"{text[:DOUYIN_BARK_BODY_LIMIT].rstrip()}\n\n（逐字稿过长，已截断）"
+        post_time = _format_source_time(video.get("create_time"))
+        header = f"发布时间：{post_time}" if post_time else ""
+        body = "\n".join(part for part in (header, text) if part)
         return self._send_source_specific(
             f"{account_name}｜视频文字稿",
-            f"{text}\n\n原文: {self._douyin_video_url(aweme_id)}",
+            f"{body}\n\n原文: {self._douyin_video_url(aweme_id)}",
         )
 
     def send_douyin_login_required(self, account_name: str) -> bool:
@@ -1044,8 +1098,9 @@ class NotificationSender:
             return False
         if len(body) > TAOGUBA_BARK_BODY_LIMIT:
             body = f"{body[:TAOGUBA_BARK_BODY_LIMIT].rstrip()}\n\n（正文过长，已截断）"
+        published_at = _format_source_time(post.get("published_at"))
         content = "\n".join(part for part in (
-            f"发布时间：{str(post.get('published_at') or '').strip()}" if str(post.get("published_at") or "").strip() else "",
+            f"发布时间：{published_at}" if published_at else "",
             title,
             body,
         ) if part)
@@ -1059,11 +1114,12 @@ class NotificationSender:
         required = ("post_title", "content")
         if not all(str(comment.get(key) or "").strip() for key in required):
             return False
-        content = "\n".join((
+        published_at = _format_source_time(comment.get("comment_at"))
+        content = "\n".join(part for part in (
             f"原帖：{str(comment['post_title']).strip()}",
             f"跟帖内容：{str(comment['content']).strip()}",
-            f"发布时间：{str(comment.get('comment_at') or '').strip()}",
-        ))
+            f"发布时间：{published_at}" if published_at else "",
+        ) if part)
         source_url = str(comment.get("post_url") or "").strip()
         if source_url:
             content = f"{content}\n\n原文: {source_url}"

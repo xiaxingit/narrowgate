@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """抖音视频的文字提炼与 AI 观点总结。
 
-新视频发现并推送原文之后，由后台线程异步执行：
+新视频进入待分析队列后，由后台线程异步执行：
 1. 下载视频直链，用 ffmpeg 抽取音频，交给本地 FunASR 转写口播；
 2. 把视频文案与口播逐字稿交给窄门平台配置的 LLM 提供方（OpenAI 兼容接口或本机
    codex / qoder CLI），输出结构化观点；
-3. 将逐字稿与观点回填 SQLite，并通过现有通知渠道补发一条摘要。
+3. 以 AI 观点文本作为正式通知推送，把逐字稿与观点回填 SQLite。
 
 缺少 ffmpeg / funasr / AI 接口密钥时逐级降级：只用视频文案做总结，
-或只推送本地转写的文字稿，不会阻塞新视频发现通知。
+或先推送本地转写的文字稿，都不可用时才回退到视频文案与原文链接。
 """
 
 from __future__ import annotations
@@ -263,7 +263,7 @@ class DouyinSummarizer:
 
 
 class DouyinAnalyzer:
-    """对一条已推送的抖音视频执行 转写 -> 总结 -> 补发通知 -> 回填数据库。"""
+    """对一条待分析抖音视频执行 转写 -> 总结 -> 推送文本 -> 回填数据库。"""
 
     def __init__(
         self,
@@ -296,6 +296,7 @@ class DouyinAnalyzer:
         account_name: str,
         existing_transcript: str = "",
         existing_source: str = "",
+        already_notified: bool = False,
     ) -> Dict[str, Any]:
         video = video if isinstance(video, dict) else {}
         reused_transcript = bool(existing_transcript and existing_source == "asr")
@@ -312,6 +313,7 @@ class DouyinAnalyzer:
             "transcript_source": source,
             "summary": None,
             "error": "",
+            "notified": False,
         }
         if extract_error:
             self.log(f"ℹ️  抖音口播转写降级: {extract_error}")
@@ -319,13 +321,19 @@ class DouyinAnalyzer:
             summary = self.summarizer.summarize(video, transcript)
         except Exception as error:
             reason = _safe_reason(error)
-            if transcript and not reused_transcript and self.notifier.send_douyin_transcript(video, account_name, transcript):
-                result.update(state="transcript_only", error=reason)
+            if already_notified:
+                result.update(state="failed", error=reason)
+            elif transcript and self.notifier.send_douyin_transcript(video, account_name, transcript):
+                result.update(state="transcript_only", error=reason, notified=True)
+            elif self.notifier.send_douyin_video(video, account_name):
+                result.update(state="failed", error=reason, notified=True)
             else:
                 result.update(state="failed", error=reason)
             return result
         result.update(state="done", summary=summary, error="")
-        if not self.notifier.send_douyin_summary(video, account_name, summary):
+        if self.notifier.send_douyin_summary(video, account_name, summary):
+            result["notified"] = True
+        else:
             result["error"] = "notify_failed"
         return result
 
@@ -338,12 +346,16 @@ class DouyinAnalyzer:
             video = {}
         account = self.db.get_douyin_account(sec_uid) if sec_uid else None
         account_name = str((account or {}).get("account_name") or sec_uid)
+        delivered = str(row.get("delivery_state") or "") == "sent"
         result = self.analyze_video(
             video,
             account_name,
             existing_transcript=str(row.get("transcript") or ""),
             existing_source=str(row.get("transcript_source") or ""),
+            already_notified=delivered,
         )
+        if result.get("notified"):
+            self.db.mark_douyin_video_sent(aweme_id, sec_uid)
         summary = result.get("summary")
         self.db.finish_douyin_analysis(
             aweme_id,

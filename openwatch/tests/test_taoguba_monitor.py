@@ -146,7 +146,7 @@ class TaogubaNotificationFormatTest(unittest.TestCase):
         self.assertEqual(args[0], "酒馆老李｜发布跟帖")
         self.assertIn("原帖：排板的风险", args[1])
         self.assertIn("跟帖内容：普通跟帖，不是回复", args[1])
-        self.assertIn("发布时间：2026-11-08 11:11", args[1])
+        self.assertIn("发布时间：2026-11-08 11:11:00", args[1])
         self.assertTrue(args[1].endswith("原文: https://www.tgb.cn/a/2wyfkAm1gzx"))
         self.assertNotIn("url", kwargs)
 
@@ -169,7 +169,7 @@ class TaogubaNotificationFormatTest(unittest.TestCase):
 
         self.assertTrue(sender.send_taoguba_post(payload, "酒馆老李"))
         args, kwargs = bark.calls[0]
-        self.assertIn("发布时间：2026-11-08 10:57", args[1])
+        self.assertIn("发布时间：2026-11-08 10:57:00", args[1])
         self.assertIn("正文过长，已截断", args[1])
         self.assertTrue(args[1].endswith("原文: https://www.tgb.cn/a/2wyfkAm1gzx"))
         self.assertNotIn("url", kwargs)
