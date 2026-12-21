@@ -26,3 +26,4 @@ class BrowserSourceStartupTest(unittest.TestCase):
         self.assertNotIn("remote-debugging-port", script)
         self.assertNotIn("user-data-dir", script)
         self.assertIn("openwatch.py douyin bridge", script)
+        self.assertIn(".venv/bin/python3", script)

@@ -7,7 +7,6 @@
 """
 
 import argparse
-import getpass
 import json
 import re
 import threading
@@ -26,7 +25,7 @@ MAX_ALERT_AGE_SECONDS = 24 * 60 * 60
 DEFAULT_PORT = 18769
 LOGIN_REASONS = {"douyin_login_session_missing", "douyin_login_session_expired", "login_required"}
 STATUS_STATES = {"collected", "collection_failed", "login_required", "snapshot_failed"}
-NON_SECRET_CONFIG_KEYS = ("douyin_llm_base_url", "douyin_llm_model", "douyin_asr_model")
+NON_SECRET_CONFIG_KEYS = ("douyin_asr_model",)
 SEC_UID_PATTERN = re.compile(r"^[A-Za-z0-9_=\-]{4,200}$")
 USER_PATH_PATTERN = re.compile(r"/user/([A-Za-z0-9_=\-]{4,200})")
 
@@ -353,7 +352,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="OpenWatch 抖音公开账号视频监控")
     parser.add_argument(
         "command", nargs="?", default="list",
-        choices=["add", "list", "remove", "enable", "set-interval", "auth", "set-config", "config", "analyze", "bridge"],
+        choices=["add", "list", "remove", "enable", "set-interval", "set-config", "config", "analyze", "bridge"],
     )
     parser.add_argument("--sec-uid")
     parser.add_argument("--profile-url", default="")
@@ -417,20 +416,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     config = ConfigManager(db)
 
-    if args.command == "auth":
-        api_key = getpass.getpass("抖音 AI 接口 API Key（输入不回显）: ").strip()
-        if not api_key:
-            print(json.dumps({"ok": False, "reason": "empty_key"}, ensure_ascii=False))
-            return 1
-        ok = config.set("douyin_llm_api_key", api_key)
-        print(json.dumps({"ok": ok, "llm_configured": bool(ok)}, ensure_ascii=False))
-        return 0 if ok else 1
-
     if args.command == "set-config":
         key = str(args.key or "").strip()
         value = str(args.value or "").strip()
         if key not in NON_SECRET_CONFIG_KEYS:
-            parser.error(f"set-config 只支持: {', '.join(NON_SECRET_CONFIG_KEYS)}；密钥请用 auth 子命令")
+            parser.error(
+                f"set-config 只支持: {', '.join(NON_SECRET_CONFIG_KEYS)}；"
+                "LLM 配置请用 openwatch.py llm"
+            )
         if not value:
             parser.error("set-config 需要 --value")
         ok = config.set(key, value)
@@ -438,13 +431,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if ok else 1
 
     if args.command == "config":
-        from douyin_analyzer import DEFAULT_ASR_MODEL, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
+        from douyin_analyzer import DEFAULT_ASR_MODEL
+        from platform_llm import PlatformLLM
 
+        llm_status = PlatformLLM(config).status()
         print(json.dumps({
-            "douyin_llm_base_url": config.get("douyin_llm_base_url", "") or DEFAULT_LLM_BASE_URL,
-            "douyin_llm_model": config.get("douyin_llm_model", "") or DEFAULT_LLM_MODEL,
+            "llm_provider": llm_status["provider"],
+            "llm_configured": llm_status["configured"],
             "douyin_asr_model": config.get("douyin_asr_model", "") or DEFAULT_ASR_MODEL,
-            "llm_configured": bool(str(config.get("douyin_llm_api_key", "") or "").strip()),
         }, ensure_ascii=False))
         return 0
 

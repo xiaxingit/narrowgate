@@ -7,5 +7,7 @@ selenium>=4.20
 # playwright>=1.45
 # xhshow>=0.2
 
-# 抖音口播本地转写（可选；需要系统 ffmpeg，不装则只用视频文案总结或推送文字稿）：
+# 抖音口播本地转写（可选；需要系统 ffmpeg + Python 3.10–3.12，PyTorch 暂无 3.14 轮子；
+# Intel macOS 上 PyTorch 最高 2.2.x。不装则只用视频文案总结或推送文字稿。
+# 推荐用 Python 3.12 建 .venv 后执行 `pip install funasr`）：
 # funasr>=1.1

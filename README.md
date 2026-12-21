@@ -23,3 +23,5 @@ OpenWatch 是窄门的采集与即时通知子系统，负责公开账号与资�
 ## 快速开始
 
 按 [openwatch/README.md](openwatch/README.md) 安装依赖、加载 Chrome 扩展、配置通知渠道，并启用需要监控的来源。
+
+平台级 LLM 提供方（OpenAI 兼容接口 / 本机 Codex CLI / 本机 Qoder CLI）通过 `python3 openwatch.py llm` 统一配置与切换；详见 [openwatch/README.md](openwatch/README.md) 的「平台 LLM 配置（llm）」。

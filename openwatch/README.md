@@ -13,15 +13,15 @@ OpenWatch 是窄门的本地采集与即时通知子系统：监控公开账号�
 | 抖音 | `douyin` | Chrome 扩展（`127.0.0.1:18769`）+ 异步文字提炼/AI 观点 | Chrome 已登录 `douyin.com` |
 | 淘股吧 | `taoguba` | 公开页面 HTML 解析 | 无 |
 
-采集规则：首次添加只写入基线、不补发历史；之后按平台去重，新内容立即按通知渠道发送原文。小红书只监控主页最新 2 条笔记及博主本人的一级评论，更早的笔记和评论不抓取、不补发，超过 24 小时的未提醒内容也视为历史、只记录不推送；淘股吧只监控新主帖与博主本人一级跟帖（不含引用回复）；抖音发现新视频后立即推送原文，随后异步转写口播并调用 AI 汇总观点，再补发「视频观点」（未配置 AI 密钥但有口播逐字稿时补发「视频文字稿」），超过 24 小时的未提醒视频只记录不推送。推送不设置默认跳转链接，原文链接写在正文里。
+采集规则：首次添加只写入基线、不补发历史；之后按平台去重，新内容立即按通知渠道发送原文。小红书只监控主页最新 2 条笔记及博主本人的一级评论，更早的笔记和评论不抓取、不补发，超过 24 小时的未提醒内容也视为历史、只记录不推送；淘股吧只监控新主帖与博主本人一级跟帖（不含引用回复）；抖音发现新视频后立即推送原文，随后异步转写口播并调用平台 LLM 汇总观点，再补发「视频观点」（未配置 LLM 但有口播逐字稿时补发「视频文字稿」），超过 24 小时的未提醒视频只记录不推送。推送不设置默认跳转链接，原文链接写在正文里。
 
 ## 环境要求
 
 - macOS（后台常驻通过 LaunchAgent 管理；手动命令可在任意类 Unix 系统运行）
-- Python 3.10+（在 3.14 上验证）
+- Python 3.10+（在 3.14 上验证；抖音本地口播转写依赖 PyTorch，Intel macOS 上 PyTorch 只提供到 Python 3.12 的安装包，此时用 Python 3.12 建 `.venv`）
 - Google Chrome（同花顺、小红书、微博、抖音、公众号直连依赖扩展；扩展只在 Chrome 运行时工作）
 - Node.js（仅运行扩展脚本的 JS 测试需要）
-- 抖音文字提炼（可选）：系统 `ffmpeg` + Python 包 `funasr`（本地口播转写）；不安装时只用视频文案做 AI 总结或仅推送原文。AI 观点需要 OpenAI 兼容接口的 API Key（用 `douyin auth` 写入本机 SQLite）。
+- 抖音文字提炼（可选）：系统 `ffmpeg` + Python 包 `funasr`（本地口播转写，装进 `.venv`，`start_openwatch_douyin.sh` 会优先用 `.venv/bin/python3`）；不安装时只用视频文案做 AI 总结或仅推送原文。AI 观点走平台级 LLM 配置（OpenAI 兼容接口 / 本机 Codex CLI / 本机 Qoder CLI，可随时切换），见下文「平台 LLM 配置（llm）」。
 
 ## 安装
 
@@ -30,7 +30,12 @@ cd openwatch
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
+
+# 可选：抖音本地口播转写（需要系统 ffmpeg；Python 需为 3.10–3.12，Intel macOS 装 PyTorch 2.2.x）
+pip install funasr
 ```
+
+`start_openwatch_douyin.sh` 会优先使用 `.venv/bin/python3` 启动抖音服务，所以 funasr 需要装在这个 `.venv` 里（系统自带的 `python3` 没装也没关系）。
 
 首次运行任一命令会在 `openwatch/` 目录下自动创建本机 SQLite 数据库 `openwatch/ths_monitor.db`。数据库、日志、`browser_data/` 都已写入仓库根目录的 `.gitignore`，不要提交。
 
@@ -55,6 +60,32 @@ python3 openwatch.py control channels bark,macos
 ```
 
 设备密钥只保存在本机 SQLite 配置中，不要发到聊天或提交到仓库。
+
+## 平台 LLM 配置（llm）
+
+所有需要 AI 总结的来源（目前是抖音口播观点）共用一套平台级 LLM 配置，可在三种提供方之间切换：
+
+| 提供方 | 说明 |
+| --- | --- |
+| `api` | OpenAI 兼容接口，需要 API Key（默认） |
+| `codex` | 调用本机已登录的 Codex CLI（只读沙箱、临时工作目录，不读写你的仓库） |
+| `qoder` | 调用本机 Qoder CLI（禁用工具、非交互模式） |
+
+```bash
+python3 openwatch.py llm list                                    # 查看提供方、当前选中项与本机 CLI 是否可用
+python3 openwatch.py llm use codex                               # 切换提供方：api / codex / qoder
+python3 openwatch.py llm auth                                    # 交互输入 OpenAI 兼容 API Key，不回显（仅 api 提供方）
+python3 openwatch.py llm set-config --key llm_api_base_url --value https://api.openai.com/v1
+python3 openwatch.py llm set-config --key llm_api_model --value gpt-4o-mini
+python3 openwatch.py llm set-config --key llm_cli_model --value <模型名>          # 可选，留空用 CLI 默认模型
+python3 openwatch.py llm set-config --key llm_cli_timeout_seconds --value 180     # 10–600 秒
+python3 openwatch.py llm set-config --key llm_codex_bin --value /path/to/codex    # 可选，默认自动探测
+python3 openwatch.py llm set-config --key llm_qoder_bin --value /path/to/qoder
+python3 openwatch.py llm config                                  # 只显示非密钥配置与是否已配置
+python3 openwatch.py llm test                                    # 用当前提供方发一条连通性测试
+```
+
+旧版 `douyin_llm_*` 配置会被自动兼容读取；API Key 只保存在本机 SQLite，不写日志、不回显。
 
 ## 安装 Chrome 扩展 OpenWatch Collector
 
@@ -117,16 +148,14 @@ python3 openwatch.py douyin remove --sec-uid <sec_uid>       # 禁用，不删�
 python3 openwatch.py douyin enable --sec-uid <sec_uid>
 python3 openwatch.py douyin set-interval --sec-uid <sec_uid> --interval 300
 
-# 文字提炼与 AI 观点（可选）
-python3 openwatch.py douyin auth                             # 交互输入 OpenAI 兼容 API Key，不回显
-python3 openwatch.py douyin set-config --key douyin_llm_base_url --value https://api.openai.com/v1
-python3 openwatch.py douyin set-config --key douyin_llm_model --value gpt-4o-mini
-python3 openwatch.py douyin config                           # 只显示非密钥配置与是否已配置密钥
+# 文字提炼与 AI 观点（可选；LLM 提供方在平台级配置，见「平台 LLM 配置（llm）」）
+python3 openwatch.py douyin config                           # 显示当前 LLM 提供方、是否已配置与 ASR 模型
+python3 openwatch.py douyin set-config --key douyin_asr_model --value iic/SenseVoiceSmall
 python3 openwatch.py douyin analyze                          # 手动重跑未完成的分析
 python3 openwatch.py douyin analyze --aweme-id <视频ID>      # 强制重跑指定视频
 ```
 
-首次扩展快照自动建立基线。扩展复用 Chrome 当前抖音登录态，在后台标签打开目标主页并捕获页面自身请求的作品列表（不自行签名）；发现新视频后立即推送「原文」，桥接进程随后异步下载无水印视频、用 `ffmpeg` 抽取音频交给本地 FunASR 转写口播，再把视频文案与逐字稿交给 OpenAI 兼容接口输出结构化观点，结果回填 SQLite 并补发「视频观点」。未配置 AI 密钥但转写成功时补发「视频文字稿」；缺少 `ffmpeg`/`funasr` 时退化为只用视频文案。登录失效会提醒一次，重新登录 `douyin.com` 后自动恢复。
+首次扩展快照自动建立基线。扩展复用 Chrome 当前抖音登录态，在后台标签打开目标主页并捕获页面自身请求的作品列表（不自行签名）；发现新视频后立即推送「原文」，桥接进程随后异步下载无水印视频、用 `ffmpeg` 抽取音频交给本地 FunASR 转写口播，再把视频文案与逐字稿交给平台 LLM（`openwatch.py llm use api|codex|qoder` 切换）输出结构化观点，结果回填 SQLite 并补发「视频观点」。未配置 LLM 但转写成功时补发「视频文字稿」；缺少 `ffmpeg`/`funasr` 时退化为只用视频文案。登录失效会提醒一次，重新登录 `douyin.com` 后自动恢复。
 
 ### 淘股吧（taoguba）
 
@@ -192,5 +221,5 @@ node tests/test_douyin_content.js
 - 所有密钥、Cookie、配对码只保存在本机 SQLite 配置或 Chrome 扩展本地存储中；不写日志，不提交仓库。
 - 不保存平台账号密码，不绕过登录，不采集非公开内容。
 - 本地桥只监听 `127.0.0.1`，只接受本机 Chrome 扩展的请求；公众号会话桥要求配对码。
-- 抖音 AI 接口密钥只保存在本机 SQLite，不写日志、不回显；视频直链带签名参数，不写日志、不入库。
+- 平台 LLM 的 API Key 只保存在本机 SQLite，不写日志、不回显；本机 Codex CLI 以只读沙箱+临时目录调用，Qoder CLI 禁用工具且非交互；视频直链带签名参数，不写日志、不入库。
 - 推送只走你配置的渠道（Bark / macOS 通知 / PushPlus）。

@@ -3,7 +3,8 @@
 
 新视频发现并推送原文之后，由后台线程异步执行：
 1. 下载视频直链，用 ffmpeg 抽取音频，交给本地 FunASR 转写口播；
-2. 把视频文案与口播逐字稿交给 OpenAI 兼容接口，输出结构化观点；
+2. 把视频文案与口播逐字稿交给窄门平台配置的 LLM 提供方（OpenAI 兼容接口或本机
+   codex / qoder CLI），输出结构化观点；
 3. 将逐字稿与观点回填 SQLite，并通过现有通知渠道补发一条摘要。
 
 缺少 ffmpeg / funasr / AI 接口密钥时逐级降级：只用视频文案做总结，
@@ -23,9 +24,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
+from platform_llm import PlatformLLM
 
-DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
-DEFAULT_LLM_MODEL = "gpt-4o-mini"
+
 DEFAULT_ASR_MODEL = "iic/SenseVoiceSmall"
 MAX_VIDEO_BYTES = 300 * 1024 * 1024
 STANCE_VALUES = ("看多", "看空", "中性", "不明确")
@@ -236,36 +237,15 @@ class DouyinTranscriber:
 
 
 class DouyinSummarizer:
-    """OpenAI 兼容的 chat/completions 观点提炼客户端。"""
+    """通过窄门平台级 LLM 配置提炼结构化观点。"""
 
-    def __init__(self, config: Any, post: Callable = requests.post):
+    def __init__(self, config: Any, post: Callable = requests.post, llm: Any = None):
         self.config = config
         self._post = post
-
-    def _refresh(self) -> None:
-        refresh = getattr(self.config, "refresh", None)
-        if callable(refresh):
-            try:
-                refresh()
-            except Exception:
-                pass
-
-    def _setting(self, key: str, default: str = "") -> str:
-        try:
-            value = self.config.get(key, default)
-        except Exception:
-            value = default
-        return str(value or "").strip()
+        self.llm = llm or PlatformLLM(config, post=post)
 
     def is_configured(self) -> bool:
-        self._refresh()
-        return bool(self._setting("douyin_llm_api_key"))
-
-    def base_url(self) -> str:
-        return (self._setting("douyin_llm_base_url", DEFAULT_LLM_BASE_URL) or DEFAULT_LLM_BASE_URL).rstrip("/")
-
-    def model(self) -> str:
-        return self._setting("douyin_llm_model", DEFAULT_LLM_MODEL) or DEFAULT_LLM_MODEL
+        return bool(self.llm.is_configured())
 
     @staticmethod
     def _prompt(video: Dict[str, Any], transcript: str) -> str:
@@ -278,34 +258,7 @@ class DouyinSummarizer:
         return "\n\n".join(parts)
 
     def summarize(self, video: Dict[str, Any], transcript: str) -> Dict[str, Any]:
-        self._refresh()
-        api_key = self._setting("douyin_llm_api_key")
-        if not api_key:
-            raise RuntimeError("llm_not_configured")
-        payload = {
-            "model": self.model(),
-            "temperature": 0.2,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": self._prompt(video, transcript)},
-            ],
-        }
-        try:
-            response = self._post(
-                f"{self.base_url()}/chat/completions",
-                json=payload,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                timeout=90,
-            )
-        except Exception as error:
-            raise RuntimeError(f"llm_request_failed: {type(error).__name__}") from error
-        status_code = int(getattr(response, "status_code", 500) or 500)
-        if status_code >= 400:
-            raise RuntimeError(f"llm_http_{status_code}")
-        try:
-            content = response.json()["choices"][0]["message"]["content"]
-        except (TypeError, ValueError, KeyError, IndexError) as error:
-            raise RuntimeError("llm_invalid_response") from error
+        content = self.llm.complete(SYSTEM_PROMPT, self._prompt(video, transcript))
         return normalize_summary(parse_summary(content))
 
 

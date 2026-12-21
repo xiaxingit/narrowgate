@@ -15,6 +15,7 @@ import xhs_monitor
 import weibo_monitor
 import douyin_monitor
 import taoguba_monitor
+import platform_llm
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -22,7 +23,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="OpenWatch 公开账号更新监控")
-    parser.add_argument("source", nargs="?", choices=["ths", "mifengs", "wechat", "mangeyun-wechat", "xhs", "weibo", "douyin", "taoguba", "control"], help="监控来源或控制入口")
+    parser.add_argument("source", nargs="?", choices=["ths", "mifengs", "wechat", "mangeyun-wechat", "xhs", "weibo", "douyin", "taoguba", "llm", "control"], help="监控来源、平台配置或控制入口")
     parser.add_argument("source_args", nargs=argparse.REMAINDER, help="传递给来源命令的参数")
     args = parser.parse_args(argv)
 
@@ -43,6 +44,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return douyin_monitor.main(args.source_args)
     if args.source == "taoguba":
         return taoguba_monitor.main(args.source_args)
+    if args.source == "llm":
+        return platform_llm.main(args.source_args)
     if args.source == "control":
         return openwatch_control.main(args.source_args)
 

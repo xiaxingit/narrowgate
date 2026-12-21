@@ -410,7 +410,12 @@ class DouyinCliTest(unittest.TestCase):
 
         class FakeConfig:
             def __init__(self, _db):
-                self.values = {"douyin_llm_api_key": "sk-secret-key", "douyin_llm_model": "my-model"}
+                self.values = {
+                    "llm_provider": "api",
+                    "llm_api_key": "sk-secret-key",
+                    "llm_api_model": "my-model",
+                    "douyin_asr_model": "iic/SenseVoiceSmall",
+                }
 
             def get(self, key, default=""):
                 return self.values.get(key, default)
@@ -426,14 +431,36 @@ class DouyinCliTest(unittest.TestCase):
         self.assertNotIn("sk-secret-key", printed)
         data = json.loads(printed)
         self.assertTrue(data["llm_configured"])
-        self.assertEqual(data["douyin_llm_model"], "my-model")
+        self.assertEqual(data["llm_provider"], "api")
+        self.assertEqual(data["douyin_asr_model"], "iic/SenseVoiceSmall")
 
-    def test_set_config_rejects_api_key(self):
+    def test_set_config_rejects_api_key_and_accepts_asr_model(self):
+        import io
+        from contextlib import redirect_stdout
         import douyin_monitor
 
         with patch("douyin_monitor.DatabaseManager", return_value=object()):
             with self.assertRaises(SystemExit):
                 douyin_monitor.main(["set-config", "--key", "douyin_llm_api_key", "--value", "sk-x"])
+
+        class FakeConfig:
+            def __init__(self, _db):
+                self.values = {}
+
+            def set(self, key, value):
+                self.values[key] = value
+                return True
+
+        config = FakeConfig(None)
+        output = io.StringIO()
+        with patch("douyin_monitor.DatabaseManager", return_value=object()), patch(
+            "douyin_monitor.ConfigManager", return_value=config,
+        ), redirect_stdout(output):
+            code = douyin_monitor.main([
+                "set-config", "--key", "douyin_asr_model", "--value", "iic/OtherModel",
+            ])
+        self.assertEqual(code, 0)
+        self.assertEqual(config.values["douyin_asr_model"], "iic/OtherModel")
 
 
 if __name__ == "__main__":
